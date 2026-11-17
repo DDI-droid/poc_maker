@@ -1,0 +1,8 @@
+# OMAS runtime state
+.omas/omas.pid
+.omas/omas.log
+.omas/user-messages.jsonl
+.omas/decision-capture-state.json
+.omas/desk-state.json
+.omas/desk-log.jsonl
+.omas/report-desk-log.jsonl

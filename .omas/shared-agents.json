@@ -1,0 +1,24 @@
+{
+  "agents": [
+    {
+      "name": "Report-Desk",
+      "role": "Report desk",
+      "description": "Shared service owned by the manager: a persistent subagent that reviews and publishes every report (accuracy critic, then design critic). The manager spawns it at setup as `persist: report desk` with .omas/REPORT_DESK.md as its brief.",
+      "how_to_use": "SendMessage the manager: \"REPORT DESK: review <report path>; sources: <files>\" or \"REPORT DESK: draft a report from <result files>\". The manager forwards it to the desk and relays the numbered fixes back, prefixed REPORT DESK.",
+      "owner": null,
+      "helpers": [
+        "accuracy critic",
+        "design critic"
+      ],
+      "agent_id": null
+    },
+    {
+      "name": "OMAS-Desk",
+      "role": "OMAS desk",
+      "description": "Keeps the OMAS hub current, one cycle per resume: reads the plan status, agent feeds and buses, re-renders the status pages, updates the summary, reports and changelog, and reports what needs the owner.",
+      "how_to_use": "SendMessage the manager starting with \"OMAS DESK:\", e.g. \"OMAS DESK: W2 PR opened <link>\". The owner resumes the desk each cycle with \"Cycle: run one cycle per your brief\".",
+      "brief": ".omas/DESK_BRIEF.md",
+      "agent_id": null
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "updated_at": "2026-11-17",
+  "headline": "OMAS is set up. Agents will keep this summary current.",
+  "now": [
+    "Agents appear on the Agents tab as soon as a Claude Code session runs in this project."
+  ],
+  "latest": [
+    "Hub initialised with `omas init`."
+  ],
+  "goals": [
+    {
+      "name": "Get started",
+      "items": [
+        {
+          "t": "Run `omas start`",
+          "s": "done"
+        },
+        {
+          "t": "Write the first report",
+          "s": "todo"
+        }
+      ]
+    }
+  ]
+}

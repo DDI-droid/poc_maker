@@ -1,0 +1,19 @@
+{
+  "name": "OMAS-Desk",
+  "owner": null,
+  "plan_status": "plan/PLAN-STATUS.json",
+  "plan": null,
+  "pages_dir": "reports/desk",
+  "pages": [
+    "progress",
+    "goals"
+  ],
+  "renderers_dir": "tools/desk",
+  "changelog": null,
+  "thread": "General",
+  "interval_minutes": 30,
+  "stale_hours": 2,
+  "private_patterns": [],
+  "private_rules": "",
+  "read": []
+}

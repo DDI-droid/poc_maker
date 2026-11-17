@@ -1,0 +1,30 @@
+{
+  "name": "poc_maker agents",
+  "port": 8802,
+  "accent": null,
+  "project_root": ".",
+  "assistant": "Claude",
+  "threads": [
+    "General",
+    "Research",
+    "Platform"
+  ],
+  "sessions": {
+    "auto": true,
+    "explicit": []
+  },
+  "auto_window_hours": 24,
+  "max_auto_sessions": 12,
+  "buses": [],
+  "api": null,
+  "changelogs": [
+    {
+      "title": "Changelog",
+      "path": ".omas/CHANGELOG.md"
+    }
+  ],
+  "extra_tabs": [],
+  "services": [],
+  "file_roots": [],
+  "redact_patterns": []
+}

@@ -1,0 +1,14 @@
+{
+  "pins": [
+    {
+      "title": "How to write a report",
+      "url": "omas:REPORT_STYLE.md",
+      "thread": "General",
+      "kind": "Docs",
+      "note": "The style guide every report follows.",
+      "pinned_at": "2026-11-17",
+      "by": "omas"
+    }
+  ],
+  "requests": []
+}
