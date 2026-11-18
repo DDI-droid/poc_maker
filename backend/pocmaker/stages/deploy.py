@@ -89,11 +89,17 @@ async def healthy(url: str, wait_s: float = 90) -> bool:
     return False
 
 
-def _start_cmd(plan: dict[str, Any]) -> str:
-    start = (plan.get("run") or {}).get("start") or ""
-    if start:
-        return json.dumps(["sh", "-c", start])
-    return json.dumps(["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"])
+def asgi_target(root: Path) -> str:
+    """Find the FastAPI app from the files, not from what a plan claims."""
+    for rel, target in (("app/main.py", "app.main:app"), ("main.py", "main:app"), ("backend/main.py", "backend.main:app"),
+                        ("app.py", "app:app"), ("server.py", "server:app")):
+        if (root / rel).is_file():
+            return target
+    return "app.main:app"
+
+
+def _start_cmd(root: Path) -> str:
+    return json.dumps(["sh", "-c", f"uvicorn {asgi_target(root)} --host 0.0.0.0 --port ${{PORT}}"])
 
 
 def _llm_env(orch: "Orchestrator") -> dict[str, str]:
@@ -157,12 +163,13 @@ async def deploy_process(orch: "Orchestrator", p: Project, ws: Workspace, port: 
         await sh("bash", "-lc", "cd frontend && npm install && npm run build", cwd=root, timeout=900)
     if (root / "requirements.txt").exists():
         orch.status(p, "Installing Python dependencies...")
-        await sh("bash", "-lc", "uv venv -q .venv && uv pip install -q --python .venv/bin/python -r requirements.txt", cwd=root, timeout=900)
-    start = (p.plan or {}).get("run", {}).get("start") or "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
-    env = {**os.environ, "PORT": str(host_port), **{k: v.replace("host.docker.internal", "127.0.0.1") for k, v in _llm_env(orch).items()},
-           "PATH": f"{root / '.venv' / 'bin'}:{os.environ.get('PATH', '')}"}
+        await sh("bash", "-lc", "uv venv -q --allow-existing .venv && uv pip install -q --python .venv/bin/python -r requirements.txt",
+                 cwd=root, timeout=900)
+    py = root / ".venv" / "bin" / "python"
+    start = f"{py if py.exists() else 'python3'} -m uvicorn {asgi_target(root)} --host 0.0.0.0 --port {host_port}"
+    env = {**os.environ, "PORT": str(host_port), **{k: v.replace("host.docker.internal", "127.0.0.1") for k, v in _llm_env(orch).items()}}
     log = open(root / ".pocmaker-run.log", "w")
-    proc = await asyncio.create_subprocess_shell(start.replace(str(port), str(host_port)), cwd=root, env=env,
+    proc = await asyncio.create_subprocess_shell(start, cwd=root, env=env,
                                                  stdout=log, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
     _procs[p.id] = proc
     url = f"http://127.0.0.1:{host_port}"
@@ -176,7 +183,9 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     plan = p.plan or {}
     port = int((plan.get("run") or {}).get("port") or 8000)
     if not (ws.root / "Dockerfile").exists():
-        (ws.root / "Dockerfile").write_text(DEFAULT_DOCKERFILE.format(port=port, cmd=_start_cmd(plan)))
+        (ws.root / "Dockerfile").write_text(DEFAULT_DOCKERFILE.format(port=port, cmd=_start_cmd(ws.root)))
+    if not (ws.root / ".dockerignore").exists():
+        (ws.root / ".dockerignore").write_text(".venv\nnode_modules\nfrontend/node_modules\n.git\n__pycache__\n*.log\n")
     host_port = (p.deployment or {}).get("port") or free_port(orch.settings.deploy_port_start)
     use_docker = await docker_available()
     dep = await (deploy_docker if use_docker else deploy_process)(orch, p, ws, port, int(host_port))

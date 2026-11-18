@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from ..agents import AgentSpec, launch, run_round
 from ..domain import AgentRun, Project, Stage
 from ..workspace import Workspace
+from .deploy import free_port
 
 if TYPE_CHECKING:
     from ..orchestrator import Orchestrator
@@ -32,7 +33,14 @@ on the same workspace. Implement YOUR task completely: real, working code, no pl
 "implement later". Use realistic sample data where real data is missing. Make the UI genuinely good-looking
 (consistent theme, spacing, typography, empty and loading states).
 
+Project layout (fixed): app/main.py (FastAPI `app`, API under /api, serves frontend/dist at /), app/*.py modules,
+requirements.txt, frontend/ (Vite + React + TS, `npm run build` -> frontend/dist), data/ (seed data), README.md.
+Imports between backend modules use the `app.` package (e.g. `from app.services import x`); add app/__init__.py
+if your task owns the package root.
+
 Rules:
+- Work efficiently: read only the files you depend on, then write your files with write_file early. Writing your
+  owned files is the job; an agent that only reads has failed.
 - Write only the files your task owns (listed below) plus new files no other task owns.
 - Other tasks build the rest in parallel: follow the plan's file layout and the published interfaces exactly so
   everything fits together. Read existing files before depending on them.
@@ -42,16 +50,13 @@ Rules:
 Finish with: {"summary": "...", "files": ["..."], "interfaces": "<routes, exports, env vars others rely on>",
 "needs": ["<changes needed in files you don't own, if any>"]}"""
 
-INTEGRATOR = """You are the integration engineer of POC Maker. All tasks are written. Make the POC actually run:
-1. Inspect the workspace. Ensure dependency files are complete and consistent (requirements.txt, package.json).
-2. Install and build: e.g. `pip install -r requirements.txt` in a venv, `npm install && npm run build` for a
-   frontend (use timeouts of 300-600s for installs).
-3. Smoke test: import/compile the backend; start it briefly in the background with a timeout and curl the main
-   routes, e.g. `timeout 20 python -m uvicorn app.main:app --port 8765 & sleep 8; curl -s localhost:8765/...`.
-4. Fix every error you find (you may edit any file). Make sure a Dockerfile exists that builds and runs the whole
-   POC on the planned port, and a README explains it.
-Finish with: {"summary": "...", "status": "working|partial|broken", "fixed": ["..."], "remaining": ["..."],
-"port": <container port>}"""
+INTEGRATOR = """You are the integration engineer of POC Maker. The build was verified and some checks failed; the
+failing commands and their output are below. Find the root cause of each failure and fix it by editing files
+(you may edit any file). Typical causes: missing dependency in requirements.txt or package.json, wrong import
+path (backend modules import via `app.`), missing app/__init__.py, mismatched names between modules, TypeScript
+errors. Re-run the failing command with the run tool to confirm your fix. Keep the fixed layout: app/main.py,
+requirements.txt, frontend/ (build -> frontend/dist).
+Finish with: {"summary": "...", "fixed": ["..."]}"""
 
 ABSORB = """You are the orchestrator of POC Maker during the build. The user sent new messages, and/or agents
 reported follow-up needs. Turn them into new build tasks (or none if nothing needs changing). Each task is one
@@ -76,7 +81,20 @@ def _task_prompt(p: Project, task: dict[str, Any], ws: Workspace, contracts: lis
         + f"## Workspace files\n{json.dumps(ws.tree()[:150])}\n\n"
         f"## YOUR TASK ({task['id']}): {task.get('title', task['id'])}\n{task.get('description', '')}\n"
         f"Files you own: {', '.join(task.get('files', [])) or 'choose sensible paths that no other task owns'}"
+        + (f"\n\n## Previous attempt failed\n{task['feedback']}\nFix this: write every owned file in full." if task.get("feedback") else "")
     )
+
+
+def missing_files(ws: Workspace, task: dict[str, Any]) -> list[str]:
+    out = []
+    for f in task.get("files", []):
+        try:
+            p = ws.resolve(f)
+        except PermissionError:
+            continue
+        if not p.is_file() or p.stat().st_size == 0:
+            out.append(f)
+    return out
 
 
 def _maybe_clone_base(orch: "Orchestrator", p: Project, ws: Workspace) -> str | None:
@@ -84,7 +102,7 @@ def _maybe_clone_base(orch: "Orchestrator", p: Project, ws: Workspace) -> str | 
     base = s.get("base") or {}
     url = str(base.get("url") or "")
     rejected = {str(x.get("name", "")).lower() for x in s.get("security", []) if x.get("verdict") == "reject"}
-    if s.get("strategy") != "adapt" or not url.startswith("https://github.com/") or ws.tree():
+    if not orch.settings.adapt_clone or s.get("strategy") != "adapt" or not url.startswith("https://github.com/") or ws.tree():
         return None
     if any(r and r in url.lower() for r in rejected):
         return None
@@ -204,30 +222,90 @@ async def run(orch: "Orchestrator", p: Project) -> None:
                 continue
             result = task_.result()
             carried.pop(tid)
-            _set_task_status(orch, p, tid, "failed" if run_.status == "failed" else "done")
+            task = next(t for t in tasks if t["id"] == tid)
+            # Trust the files on disk, not the agent's summary.
+            missing = missing_files(ws, task)
+            problem = ("agent failed: " + str(result.get("error"))) if run_.status == "failed" else \
+                      ("agent ran out of steps" if result.get("incomplete") and missing else "") or \
+                      (f"these owned files were not written: {', '.join(missing)}" if missing else "")
+            if problem:
+                task["attempts"] = task.get("attempts", 1) + 1
+                if task["attempts"] <= 2:
+                    task["feedback"] = problem
+                    _set_task_status(orch, p, tid, "todo")  # retried in the next round
+                else:
+                    _set_task_status(orch, p, tid, "failed")
+                continue
+            _set_task_status(orch, p, tid, "done")
             if result.get("interfaces"):
                 contracts.append(f"[{tid}] {result['interfaces']}"[:1200])
             needs += [f"[{tid}] {n}" for n in result.get("needs", []) if isinstance(n, str) and n.strip()]
         orch.save(p)
 
-    # Integration: make it build and run.
-    orch.status(p, "Integrator agent is installing, building and smoke-testing the POC...")
+    # Integration: deterministic checks decide; the integrator agent only fixes what they report.
     ws.owners = {}
-    spec = AgentSpec(name="integrator", role="coder", system=INTEGRATOR,
-                     task=f"## Plan\n{json.dumps({k: plan.get(k) for k in ('summary', 'stack', 'run', 'acceptance')})}\n\n"
-                          f"## Interfaces\n" + "\n".join(contracts)[-6000:] + f"\n\n## Files\n{json.dumps(ws.tree())}",
-                     tools=ws.tools("integrator"), max_steps=24,
-                     result_hint='{"summary": "...", "status": "working|partial|broken", "fixed": [...], "remaining": [...], "port": 8000}')
-    [result] = await run_round(orch, p, Stage.DEVELOP, round_no + 1, [spec])
+    checks: list[dict[str, Any]] = []
+    fixes: list[str] = []
+    for it in range(1, orch.settings.integrate_iterations + 1):
+        orch.status(p, f"Verifying the build (pass {it}): install, compile, build, smoke test...")
+        checks = await verify(ws)
+        failed = [c for c in checks if not c["ok"]]
+        orch.bus.publish(p.id, "plan", checks=checks)
+        if not failed or it == orch.settings.integrate_iterations:
+            break
+        orch.status(p, f"Integrator agent fixing {len(failed)} failing check(s)...")
+        spec = AgentSpec(
+            name=f"integrator:{it}", role="coder", system=INTEGRATOR,
+            task=f"## Plan\n{json.dumps({k: plan.get(k) for k in ('summary', 'stack', 'run')})}\n\n"
+                 f"## Failing checks\n" + "\n\n".join(f"### {c['name']}\n$ {c['cmd']}\n{c['output'][-2500:]}" for c in failed)
+                 + f"\n\n## Interfaces\n" + "\n".join(contracts)[-4000:] + f"\n\n## Files\n{json.dumps(ws.tree())}",
+            tools=ws.tools("integrator"), max_steps=16,
+            result_hint='{"summary": "...", "fixed": [...]}')
+        [res] = await run_round(orch, p, Stage.DEVELOP, round_no + it, [spec])
+        fixes += [str(x) for x in res.get("fixed", [])]
+    ok = all(c["ok"] for c in checks)
+    result = {"status": "working" if ok else ("partial" if any(c["ok"] for c in checks) else "broken"),
+              "checks": checks, "fixed": fixes,
+              "remaining": [f"{c['name']}: {c['output'][-300:]}" for c in checks if not c["ok"]],
+              "summary": ", ".join(f"{c['name']} {'✓' if c['ok'] else '✗'}" for c in checks)}
     plan["integration"] = result
-    if result.get("port"):
-        plan.setdefault("run", {})["port"] = result["port"]
     orch.save(p)
     done = sum(1 for t in tasks if t.get("status") == "done")
     orch.say(
         p,
         f"**Build finished**: {done}/{len(tasks)} tasks done in {round_no} rounds. "
-        f"Integration: **{result.get('status', 'unknown')}**. {result.get('summary', '')}"
-        + ("\n\nStill open: " + "; ".join(map(str, result.get("remaining", []))) if result.get("remaining") else ""),
+        f"Verification: **{result['status']}** ({result['summary']})."
+        + ("\n\nStill failing:\n" + "\n".join(f"- {r[:200]}" for r in result["remaining"]) if result["remaining"] else ""),
         kind="build",
     )
+
+
+async def verify(ws: Workspace) -> list[dict[str, Any]]:
+    """Facts, not claims: install deps, compile, build the UI, boot the server and hit it."""
+    root, checks = ws.root, []
+
+    async def check(name: str, cmd: str, timeout: float) -> bool:
+        out = await ws.run(cmd, timeout=timeout)
+        ok = out.startswith("exit 0")
+        checks.append({"name": name, "cmd": cmd, "ok": ok, "output": out[-4000:]})
+        return ok
+
+    if (root / "requirements.txt").exists():
+        await check("python deps", "uv venv -q --allow-existing .venv && uv pip install -q --python .venv/bin/python -r requirements.txt", 900)
+    if (root / "app").is_dir():
+        await check("python compile", "python3 -m compileall -q app", 120)
+        py = ".venv/bin/python" if (root / ".venv").exists() else "python3"
+        if await check("backend import", f"{py} -c 'import app.main as m; assert hasattr(m, \"app\")'", 120):
+            port = free_port(8790)
+            py = ".venv/bin/python" if (root / ".venv").exists() else "python3"
+            await check("smoke test", f"{py} -m uvicorn app.main:app --port {port} >.smoke.log 2>&1 & PID=$!; "
+                        f"for i in $(seq 1 25); do curl -s -o /dev/null http://127.0.0.1:{port}/ && break; sleep 1; done; "
+                        f"code=$(curl -s -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{port}/); "
+                        f"api=$(curl -s -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{port}/docs); "
+                        "kill $PID 2>/dev/null; echo \"GET / -> $code, GET /docs -> $api\"; tail -20 .smoke.log; rm -f .smoke.log; "
+                        "[ \"$code\" != 000 ] && [ \"$code\" -lt 500 ]", 90)
+    else:
+        checks.append({"name": "backend present", "cmd": "test -f app/main.py", "ok": False, "output": "app/main.py is missing"})
+    if (root / "frontend" / "package.json").exists():
+        await check("frontend build", "cd frontend && npm install --no-audit --no-fund --loglevel=error && npm run build", 900)
+    return checks

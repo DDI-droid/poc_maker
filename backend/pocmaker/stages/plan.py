@@ -22,13 +22,20 @@ PLANNER = """You are the plan agent of POC Maker. Turn the brief and the survey 
 coding agents can execute in parallel waves to produce a working, visually impressive POC in one sitting.
 
 Rules:
-- Default stack unless the brief or survey says otherwise: FastAPI (Python) backend + React (Vite, TypeScript)
-  frontend served by the backend, SQLite/JSON files for data, realistic mock data where real data is unavailable.
-  If the survey strategy is "adapt", plan the edits to the base project instead.
+- Stack: FastAPI (Python) backend + React (Vite, TypeScript) frontend served by the backend, SQLite/JSON files for
+  data, realistic mock data where real data is unavailable. Use the survey's components and the base project as
+  references and dependencies, but write the POC in THIS layout (all paths relative to the workspace root):
+    app/main.py            FastAPI app object `app`; mounts frontend/dist at / ; API routes under /api
+    app/<modules>.py       backend modules (routers, services, models, data)
+    requirements.txt       pinned Python deps (fastapi, uvicorn, ...)
+    frontend/package.json  Vite + React + TS; `npm run build` outputs frontend/dist
+    frontend/index.html, frontend/src/...   the UI
+    data/                  seed / mock data files
+    README.md
+  The container runs `uvicorn app.main:app --host 0.0.0.0 --port 8000` (POC Maker supplies the Dockerfile).
 - Model calls inside the POC go to an OpenAI-compatible endpoint read from env (LLM_BASE_URL, LLM_MODEL, LLM_API_KEY).
-- 6-14 tasks. Each task is one coding agent's job: a coherent set of files it fully owns. No two tasks write the
-  same file. Keep dependencies minimal so many tasks run in parallel. Always include a task that writes
-  the Dockerfile and a README.
+- 5-10 tasks. Each task is one coding agent's job: a coherent set of 1-4 files it fully owns, listed in "files".
+  No two tasks write the same file. Keep dependencies minimal so many tasks run in parallel.
 - The UI must look polished: a consistent theme, real layout, empty/loading states, sample data preloaded.
 - If something essential is genuinely ambiguous, use ask_user with blocking=true (planning waits). Ask at most 2.
 
@@ -38,7 +45,7 @@ finish result shape:
  "tasks": [{"id": "t1", "title": "...", "area": "frontend|backend|data|ai|infra|docs",
             "description": "<precise spec: behaviour, API routes, components, data shapes>",
             "files": ["relative/path", "..."], "depends_on": ["t0"]}],
- "run": {"port": 8000, "start": "<command the container runs>"},
+ "run": {"port": 8000},
  "acceptance": ["<checks that prove the POC works>"]}"""
 
 

@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     port: int = 8900
     # Port range handed out to deployed POCs.
     deploy_port_start: int = 9100
+    # Clone the survey's "base" repo into the workspace for adapt strategies. Off by default: small models get
+    # lost in large codebases; the survey still feeds the plan as reference.
+    adapt_clone: bool = False
+    # Fix-and-verify iterations after the build (deterministic checks -> integrator agent -> checks...).
+    integrate_iterations: int = 3
 
 
 class Provider(BaseModel):
