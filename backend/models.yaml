@@ -18,9 +18,9 @@ roles:
   planner:
     provider: ollama
     model: qwen3.5:9b
-    extra_body: {reasoning_effort: low}
+    extra_body: {reasoning_effort: none}
     temperature: 0.2
-    max_tokens: 8192
+    max_tokens: 16000
   researcher:
     provider: ollama
     model: qwen3.5:9b
@@ -36,7 +36,7 @@ roles:
     model: qwen3.5:9b
     extra_body: {reasoning_effort: none}
     temperature: 0.2
-    max_tokens: 8192
+    max_tokens: 16000
   vision:
     provider: ollama
     model: qwen3.5:9b

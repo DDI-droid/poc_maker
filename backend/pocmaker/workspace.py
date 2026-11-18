@@ -1,0 +1,126 @@
+"""File and shell tools for coding agents, confined to one project's workspace directory.
+
+Paths are resolved inside the workspace (no `..` escapes, no absolute paths). Each agent may write only files
+it owns or files no other active task owns, so parallel agents never clobber each other.
+Shell commands run with the workspace as cwd, a timeout, and a trimmed output.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from .agents import S, Tool, obj
+
+SKIP_DIRS = {"node_modules", ".git", ".venv", "__pycache__", "dist", "build", ".next"}
+MAX_READ = 20_000
+BLOCKED_CMD = re.compile(r"(\brm\s+-rf\s+/(?!\S)|\bsudo\b|\bshutdown\b|\breboot\b|\bmkfs\b|:\(\)\s*\{|\bdd\s+if=)")
+
+
+class Workspace:
+    def __init__(self, root: Path) -> None:
+        self.root = root.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        # path -> task id that owns it (set by the develop stage for the current round)
+        self.owners: dict[str, str] = {}
+
+    def resolve(self, rel: str) -> Path:
+        rel = (rel or ".").strip().lstrip("/").replace("\\", "/")
+        p = (self.root / rel).resolve()
+        if p != self.root and not p.is_relative_to(self.root):
+            raise PermissionError(f"path escapes the workspace: {rel}")
+        return p
+
+    def tree(self, rel: str = ".", limit: int = 300) -> list[str]:
+        base = self.resolve(rel)
+        out: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            for f in sorted(filenames):
+                out.append(str((Path(dirpath) / f).relative_to(self.root)))
+                if len(out) >= limit:
+                    return out + ["...(truncated)"]
+        return out
+
+    def read(self, rel: str) -> str:
+        p = self.resolve(rel)
+        if not p.is_file():
+            return f"error: no such file {rel}"
+        text = p.read_text(errors="replace")
+        return text if len(text) <= MAX_READ else text[:MAX_READ] + f"\n...[truncated at {MAX_READ} chars]"
+
+    def can_write(self, rel: str, task_id: str) -> str | None:
+        key = str(self.resolve(rel).relative_to(self.root))
+        owner = self.owners.get(key)
+        if owner and owner != task_id:
+            return f"error: {key} is owned by task {owner}; ask the orchestrator via your finish notes instead"
+        return None
+
+    def write(self, rel: str, content: str, task_id: str) -> str:
+        if err := self.can_write(rel, task_id):
+            return err
+        p = self.resolve(rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content)
+        return f"wrote {p.relative_to(self.root)} ({len(content)} chars)"
+
+    def edit(self, rel: str, old: str, new: str, task_id: str) -> str:
+        if err := self.can_write(rel, task_id):
+            return err
+        p = self.resolve(rel)
+        if not p.is_file():
+            return f"error: no such file {rel}"
+        text = p.read_text()
+        n = text.count(old)
+        if n != 1:
+            return f"error: old text found {n} times; it must match exactly once"
+        p.write_text(text.replace(old, new))
+        return f"edited {rel}"
+
+    async def run(self, cmd: str, timeout: float = 180) -> str:
+        if BLOCKED_CMD.search(cmd):
+            return "error: command blocked by the workspace policy"
+        proc = await asyncio.create_subprocess_shell(
+            cmd, cwd=self.root, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ, "CI": "1", "npm_config_yes": "true"},
+        )
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            return f"error: timed out after {timeout:.0f}s"
+        text = out.decode(errors="replace")
+        if len(text) > 6000:
+            text = text[:2000] + "\n...\n" + text[-4000:]
+        return f"exit {proc.returncode}\n{text}"
+
+    def tools(self, task_id: str, allow_shell: bool = True) -> list[Tool]:
+        async def _list(a: dict[str, Any]) -> Any:
+            return self.tree(a.get("path", "."))
+
+        async def _read(a: dict[str, Any]) -> Any:
+            return self.read(a.get("path", ""))
+
+        async def _write(a: dict[str, Any]) -> Any:
+            return self.write(a.get("path", ""), a.get("content", ""), task_id)
+
+        async def _edit(a: dict[str, Any]) -> Any:
+            return self.edit(a.get("path", ""), a.get("old", ""), a.get("new", ""), task_id)
+
+        async def _run(a: dict[str, Any]) -> Any:
+            return await self.run(a.get("command", ""), float(a.get("timeout", 180)))
+
+        tools = [
+            Tool("list_files", "List files in the workspace (or a sub-directory).", {"type": "object", "properties": {"path": S}}, _list),
+            Tool("read_file", "Read a workspace file.", obj({"path": S}), _read),
+            Tool("write_file", "Create or overwrite a workspace file with the full content.", obj({"path": S, "content": S}), _write),
+            Tool("edit_file", "Replace one exact snippet in a file (old must occur exactly once).", obj({"path": S, "old": S, "new": S}), _edit),
+        ]
+        if allow_shell:
+            tools.append(Tool("run", "Run a shell command in the workspace root (e.g. 'python -m py_compile app.py', "
+                              "'npm install', 'npm run build'). Returns exit code and output.",
+                              {"type": "object", "properties": {"command": S, "timeout": {"type": "number"}}, "required": ["command"]}, _run))
+        return tools

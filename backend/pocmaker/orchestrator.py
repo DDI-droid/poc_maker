@@ -31,6 +31,8 @@ class Orchestrator:
         self._waiters: dict[str, asyncio.Future[str]] = {}  # question id -> future
         self._locks: dict[str, asyncio.Lock] = {}
         self._pending: set[str] = set()  # projects with user messages that arrived mid-step
+        # One global cap on concurrently running agents (a local model serves them one by one anyway).
+        self.agent_semaphore = asyncio.Semaphore(self.settings.max_parallel_agents)
 
     # ---------- helpers used by every stage ----------
 
@@ -146,6 +148,10 @@ class Orchestrator:
         p.messages.append(m)
         self.save(p, broadcast=False)
         self.bus.publish(pid, "message", message=m.model_dump())
+        task = self._tasks.get(pid)
+        if task and not task.done() and p.stage not in (Stage.INTAKE, Stage.CLARIFY):
+            self.say(p, "Got it. I'll fold this in at the next checkpoint of the "
+                        f"{p.stage.value} stage.", kind="ack")
         self.run(pid, self._route_message)
         return m
 
@@ -179,19 +185,25 @@ class Orchestrator:
             self.bus.publish(pid, "status", status_line=p.status_line, busy=False, stage=p.stage.value)
 
     async def _route_message(self, p: Project) -> None:
-        from .stages import clarify
+        from .stages import clarify, live
 
         if p.stage in (Stage.INTAKE, Stage.CLARIFY):
+            for m in p.messages:
+                if m.role == "user":
+                    m.meta["handled"] = True
             await clarify.step(self, p)
-        else:
-            # Later stages (survey/plan/develop/live) consume chat as change requests; wired in later epochs.
-            self.say(p, f"Noted. The {p.stage.value} stage will take this into account.")
+        elif p.stage == Stage.LIVE:
+            await live.change(self, p)  # change request -> build rounds -> redeploy
+        elif p.brief is not None:
+            await self.advance(p)  # pipeline was idle mid-way (restart/failure): continue; develop absorbs the message
 
     async def advance(self, p: Project) -> None:
         """Run the stages after clarification in order, as far as they are implemented."""
         from . import stages
 
-        for stage in (Stage.SURVEY, Stage.PLAN, Stage.DEVELOP, Stage.DEPLOY):
+        order = [Stage.SURVEY, Stage.PLAN, Stage.DEVELOP, Stage.DEPLOY]
+        start = order.index(p.stage) if p.stage in order else 0
+        for stage in order[start:]:
             runner = stages.RUNNERS.get(stage)
             if runner is None:
                 self.set_stage(p, stage)

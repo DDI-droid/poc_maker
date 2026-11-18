@@ -68,6 +68,24 @@ async def test_dummy_connector_search():
     assert hits and hits[0].id == "dpa-rag-starter"
 
 
+def test_plan_normalise_waves_and_cycles():
+    from pocmaker.stages.plan import normalise
+
+    plan = normalise({"tasks": [
+        {"id": "a", "title": "api"},
+        {"id": "b", "depends_on": ["a", "ghost"]},
+        {"id": "c", "depends_on": ["d"]},
+        {"id": "d", "depends_on": ["c"]},  # cycle
+        {"id": "a", "title": "duplicate id"},
+    ]})
+    by = {t["id"]: t for t in plan["tasks"]}
+    assert by["b"]["depends_on"] == ["a"] and by["b"]["wave"] == 1
+    assert by["a"]["wave"] == 0 and "ax" in by
+    # The cycle is broken after the acyclic part is scheduled: one of c/d runs first, the other right after.
+    assert abs(by["c"]["wave"] - by["d"]["wave"]) == 1
+    assert plan["waves"] == max(t["wave"] for t in plan["tasks"]) + 1
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("POCMAKER_DATA_DIR", str(tmp_path))

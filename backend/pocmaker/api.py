@@ -96,8 +96,19 @@ async def post_message(pid: str, text: str = Form(""), files: list[UploadFile] =
     return {"message": msg.model_dump(), "attachments": [a.model_dump() for a in atts]}
 
 
+@app.post("/api/projects/{pid}/resume")
+async def resume(pid: str):
+    """Re-run the pipeline from the project's current stage (after a failure, a restart, or a new stage shipping)."""
+    p = project_or_404(pid)
+    if p.brief is None:
+        raise HTTPException(409, "no brief yet: finish the clarification first")
+    p.error = None
+    orch().run(pid, orch().advance)
+    return {"ok": True, "stage": p.stage.value}
+
+
 @app.post("/api/projects/{pid}/questions/{qid}/answer")
-def answer(pid: str, qid: str, body: Answer):
+async def answer(pid: str, qid: str, body: Answer):  # async: resolves futures on the event loop
     project_or_404(pid)
     try:
         return orch().answer_question(pid, qid, body.answer).model_dump()

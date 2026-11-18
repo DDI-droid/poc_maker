@@ -63,8 +63,8 @@ def _clip(x: Any, n: int = 6000) -> str:
 
 
 class AgentContext:
-    def __init__(self, orch: "Orchestrator", p: Project, run: AgentRun) -> None:
-        self.orch, self.p, self.run = orch, p, run
+    def __init__(self, orch: "Orchestrator", p: Project, run: AgentRun, sem: asyncio.Semaphore | None = None) -> None:
+        self.orch, self.p, self.run, self.sem = orch, p, run, sem
 
     def ask_tool(self) -> Tool:
         async def ask(args: dict[str, Any]) -> str:
@@ -78,8 +78,15 @@ class AgentContext:
                 return "Question sent to the user. Do not wait: continue with your best assumption and note it."
             self.run.status = "waiting"
             self.orch.publish_run(self.p, self.run)
-            answer = await self.orch.ask_user(self.p, self.run.name, text, options=args.get("options") or [],
-                                              blocking=True, context=args.get("context", ""))
+            # Give the parallel slot back while waiting on a human.
+            if self.sem:
+                self.sem.release()
+            try:
+                answer = await self.orch.ask_user(self.p, self.run.name, text, options=args.get("options") or [],
+                                                  blocking=True, context=args.get("context", ""))
+            finally:
+                if self.sem:
+                    await self.sem.acquire()
             self.run.status = "running"
             self.orch.publish_run(self.p, self.run)
             return f"User answered: {answer}"
@@ -94,8 +101,9 @@ class AgentContext:
         )
 
 
-async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: AgentRun) -> dict[str, Any]:
-    ctx = AgentContext(orch, p, run)
+async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: AgentRun,
+                    sem: asyncio.Semaphore | None = None) -> dict[str, Any]:
+    ctx = AgentContext(orch, p, run, sem)
     tools = {t.name: t for t in spec.tools}
     tools["ask_user"] = ctx.ask_tool()
     finish = Tool("finish", f"Return your final result. Shape: {spec.result_hint}",
@@ -151,8 +159,12 @@ async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: Agen
     return {"summary": "agent ran out of steps", "incomplete": True}
 
 
-async def run_round(orch: "Orchestrator", p: Project, stage: Stage, round_no: int, specs: list[AgentSpec]) -> list[dict[str, Any]]:
-    sem = asyncio.Semaphore(orch.settings.max_parallel_agents)
+def launch(
+    orch: "Orchestrator", p: Project, stage: Stage, round_no: int, specs: list[AgentSpec],
+    sem: asyncio.Semaphore | None = None,
+) -> list[tuple[AgentRun, "asyncio.Task[dict[str, Any]]"]]:
+    """Start agents concurrently and return (run, task) pairs without waiting for them."""
+    sem = sem or orch.agent_semaphore
     runs = [AgentRun(stage=stage, round=round_no, name=s.name, role=s.role, task=s.task[:500]) for s in specs]
     p.runs.extend(runs)
     for r in runs:
@@ -163,7 +175,7 @@ async def run_round(orch: "Orchestrator", p: Project, stage: Stage, round_no: in
             run.status, run.started_at = "running", now()
             orch.publish_run(p, run)
             try:
-                result = await run_agent(orch, p, spec, run)
+                result = await run_agent(orch, p, spec, run, sem)
                 run.status = "done"
             except Exception as e:
                 log.exception("agent %s failed", spec.name)
@@ -174,6 +186,12 @@ async def run_round(orch: "Orchestrator", p: Project, stage: Stage, round_no: in
             orch.publish_run(p, run)
             return result
 
-    results = await asyncio.gather(*(one(s, r) for s, r in zip(specs, runs)))
+    return [(r, asyncio.create_task(one(s, r))) for s, r in zip(specs, runs)]
+
+
+async def run_round(orch: "Orchestrator", p: Project, stage: Stage, round_no: int, specs: list[AgentSpec]) -> list[dict[str, Any]]:
+    """Run a round of agents in parallel and wait for all of them."""
+    pairs = launch(orch, p, stage, round_no, specs)
+    results = await asyncio.gather(*(t for _, t in pairs))
     orch.save(p)
     return list(results)

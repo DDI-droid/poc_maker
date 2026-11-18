@@ -36,6 +36,7 @@ class ChatResult:
     content: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     raw_message: dict[str, Any] = field(default_factory=dict)
+    truncated: bool = False  # hit max_tokens
 
 
 def strip_think(text: str) -> str:
@@ -134,7 +135,9 @@ class LLM:
             raise LLMError(f"{rm.provider}/{rm.model} unreachable: {e}") from e
         if r.status_code >= 400:
             raise LLMError(f"{rm.provider}/{rm.model} HTTP {r.status_code}: {r.text[:300]}")
-        msg = r.json()["choices"][0]["message"]
+        choice = r.json()["choices"][0]
+        msg = choice["message"]
+        truncated = choice.get("finish_reason") == "length"
         calls = []
         for tc in msg.get("tool_calls") or []:
             fn = tc.get("function", {})
@@ -144,7 +147,7 @@ class LLM:
             except json.JSONDecodeError:
                 parsed = {"_raw": args}
             calls.append(ToolCall(id=tc.get("id") or fn.get("name", "call"), name=fn.get("name", ""), arguments=parsed))
-        return ChatResult(content=strip_think(msg.get("content") or ""), tool_calls=calls, raw_message=msg)
+        return ChatResult(content=strip_think(msg.get("content") or ""), tool_calls=calls, raw_message=msg, truncated=truncated)
 
     async def complete_json(self, role: str, system: str, user: str | list[dict[str, Any]], retries: int = 2) -> Any:
         """Ask for a JSON object; re-prompt with the parse error if the model strays."""
@@ -159,6 +162,12 @@ class LLM:
                 return parse_json(res.content)
             except LLMError as e:
                 last_err = e
+                if res.truncated:
+                    # Don't echo a huge cut-off reply back; ask for a tighter one from scratch.
+                    messages = messages[:2] + [{"role": "user", "content":
+                        "Your previous reply was cut off by the length limit. Reply again with the same JSON "
+                        "but much more concise: short descriptions, fewer words, no repetition."}]
+                    continue
                 messages += [
                     {"role": "assistant", "content": res.content},
                     {"role": "user", "content": "That was not valid JSON. Reply again with only the JSON object."},

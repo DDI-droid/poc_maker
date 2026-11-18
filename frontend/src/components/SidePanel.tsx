@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { api } from "../api";
 import type { AgentRun, Project } from "../types";
+import { DeployView } from "./DeployView";
+import { PlanView } from "./PlanView";
 import { SurveyView } from "./SurveyView";
 
 type Tab = "brief" | "survey" | "plan" | "agents" | "deploy" | "files";
@@ -94,11 +96,6 @@ function FilesView({ project }: { project: Project }) {
   );
 }
 
-function JsonView({ value, empty }: { value: unknown; empty: string }) {
-  if (!value) return <Empty text={empty} />;
-  return <pre className="json">{JSON.stringify(value, null, 2)}</pre>;
-}
-
 export function Empty({ text }: { text: string }) {
   return <div className="empty">{text}</div>;
 }
@@ -135,8 +132,8 @@ export function SidePanel({ project, renderers }: { project: Project; renderers?
           tab === "agents" ? <AgentsView project={project} /> :
           tab === "files" ? <FilesView project={project} /> :
           tab === "survey" ? <SurveyView project={project} /> :
-          tab === "plan" ? <JsonView value={project.plan} empty="The plan appears here as an interactive graph." /> :
-          <JsonView value={project.deployment} empty="Once built, the POC is containerised and deployed on this machine." />}
+          tab === "plan" ? <PlanView project={project} /> :
+          <DeployView project={project} />}
       </div>
     </aside>
   );

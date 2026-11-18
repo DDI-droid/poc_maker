@@ -12,9 +12,9 @@ if TYPE_CHECKING:
 Runner = Callable[["Orchestrator", Project], Awaitable[None]]
 
 def _runners() -> dict[Stage, Runner]:
-    from . import survey
+    from . import deploy, develop, plan, survey
 
-    return {Stage.SURVEY: survey.run}
+    return {Stage.SURVEY: survey.run, Stage.PLAN: plan.run, Stage.DEVELOP: develop.run, Stage.DEPLOY: deploy.run}
 
 
 class _Lazy(dict):
