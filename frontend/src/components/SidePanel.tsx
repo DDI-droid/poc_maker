@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { api } from "../api";
 import type { AgentRun, Project } from "../types";
+import { SurveyView } from "./SurveyView";
 
 type Tab = "brief" | "survey" | "plan" | "agents" | "deploy" | "files";
 
@@ -133,7 +134,7 @@ export function SidePanel({ project, renderers }: { project: Project; renderers?
           tab === "brief" ? <BriefView project={project} /> :
           tab === "agents" ? <AgentsView project={project} /> :
           tab === "files" ? <FilesView project={project} /> :
-          tab === "survey" ? <JsonView value={project.survey} empty="The survey of existing work and reusable components lands here." /> :
+          tab === "survey" ? <SurveyView project={project} /> :
           tab === "plan" ? <JsonView value={project.plan} empty="The plan appears here as an interactive graph." /> :
           <JsonView value={project.deployment} empty="Once built, the POC is containerised and deployed on this machine." />}
       </div>

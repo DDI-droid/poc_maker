@@ -52,6 +52,9 @@ class Orchestrator:
         self.save(p)
         self.bus.publish(p.id, "stage", stage=stage.value)
 
+    def publish_run(self, p: Project, run) -> None:
+        self.bus.publish(p.id, "run", run=run.model_dump())
+
     def say(self, p: Project, content: str, **meta) -> Message:
         m = Message(role="assistant", content=content, meta=meta)
         p.messages.append(m)

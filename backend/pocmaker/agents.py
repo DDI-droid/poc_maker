@@ -1,0 +1,179 @@
+"""Subagent runtime: tool-calling agents run in parallel rounds.
+
+`run_round` launches a list of `AgentSpec`s concurrently (bounded by `max_parallel_agents`), records each as an
+`AgentRun` on the project (streamed to the UI), and returns their results. Each agent loops: model call -> tool
+calls -> tool results -> ... until it calls `finish` or runs out of steps.
+
+Every agent gets an `ask_user` tool. With blocking=False the question goes to the UI and the agent continues on
+its best assumption; with blocking=True the agent waits for the answer (other agents in the round keep going).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
+
+from .domain import AgentRun, Project, Stage, now
+from .llm import LLMError, parse_json
+
+if TYPE_CHECKING:
+    from .orchestrator import Orchestrator
+
+log = logging.getLogger(__name__)
+
+ToolFn = Callable[[dict[str, Any]], Awaitable[Any]]
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    fn: ToolFn
+
+    def schema(self) -> dict[str, Any]:
+        return {"type": "function", "function": {"name": self.name, "description": self.description, "parameters": self.parameters}}
+
+
+@dataclass
+class AgentSpec:
+    name: str
+    role: str  # model role in models.yaml
+    system: str
+    task: str
+    tools: list[Tool] = field(default_factory=list)
+    max_steps: int = 6
+    # JSON shape the agent must pass to finish(); shown to the model.
+    result_hint: str = '{"summary": "..."}'
+
+
+def obj(props: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
+    return {"type": "object", "properties": props, "required": required or list(props)}
+
+
+S = {"type": "string"}
+
+
+def _clip(x: Any, n: int = 6000) -> str:
+    s = x if isinstance(x, str) else json.dumps(x, default=str)
+    return s if len(s) <= n else s[:n] + "...[truncated]"
+
+
+class AgentContext:
+    def __init__(self, orch: "Orchestrator", p: Project, run: AgentRun) -> None:
+        self.orch, self.p, self.run = orch, p, run
+
+    def ask_tool(self) -> Tool:
+        async def ask(args: dict[str, Any]) -> str:
+            blocking = bool(args.get("blocking", False))
+            text = str(args.get("question", "")).strip()
+            if not text:
+                return "error: empty question"
+            if not blocking:
+                await self.orch.ask_user(self.p, self.run.name, text, options=args.get("options") or [], blocking=False,
+                                         context=args.get("context", ""), wait=False)
+                return "Question sent to the user. Do not wait: continue with your best assumption and note it."
+            self.run.status = "waiting"
+            self.orch.publish_run(self.p, self.run)
+            answer = await self.orch.ask_user(self.p, self.run.name, text, options=args.get("options") or [],
+                                              blocking=True, context=args.get("context", ""))
+            self.run.status = "running"
+            self.orch.publish_run(self.p, self.run)
+            return f"User answered: {answer}"
+
+        return Tool(
+            "ask_user",
+            "Ask the user a question (appears as a notification). Use blocking=true only if you truly cannot proceed "
+            "without the answer; otherwise blocking=false and continue on a stated assumption.",
+            {"type": "object", "properties": {"question": S, "options": {"type": "array", "items": S},
+                                              "blocking": {"type": "boolean"}, "context": S}, "required": ["question"]},
+            ask,
+        )
+
+
+async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: AgentRun) -> dict[str, Any]:
+    ctx = AgentContext(orch, p, run)
+    tools = {t.name: t for t in spec.tools}
+    tools["ask_user"] = ctx.ask_tool()
+    finish = Tool("finish", f"Return your final result. Shape: {spec.result_hint}",
+                  {"type": "object", "properties": {"result": {"type": "object"}}, "required": ["result"]},
+                  lambda a: asyncio.sleep(0, a))
+    tools["finish"] = finish
+    tool_list = "\n".join(f"- {t.name}: {t.description}" for t in tools.values())
+    system = (
+        f"{spec.system}\n\nYou are agent '{spec.name}'. Work step by step with the tools below, then call finish.\n"
+        f"Tools:\n{tool_list}\n\nIf you cannot call tools natively, reply with JSON "
+        '{"tool": "<name>", "args": {...}} for one tool call at a time.'
+        f"\nThe finish result must look like: {spec.result_hint}"
+    )
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system}, {"role": "user", "content": spec.task}]
+    schemas = [t.schema() for t in tools.values()]
+
+    for step in range(spec.max_steps):
+        run.steps = step + 1
+        last = step == spec.max_steps - 1
+        if last:
+            messages.append({"role": "user", "content": f"Final step: call finish now with your best result. Shape: {spec.result_hint}"})
+        res = await orch.llm.chat(spec.role, messages, tools=schemas)
+        calls = res.tool_calls
+        if not calls and res.content:
+            # JSON fallback protocol, or a bare final answer.
+            try:
+                data = parse_json(res.content)
+            except LLMError:
+                data = None
+            if isinstance(data, dict) and data.get("tool") in tools:
+                from .llm import ToolCall
+
+                calls = [ToolCall(id=f"fallback{step}", name=data["tool"], arguments=data.get("args") or {})]
+            elif isinstance(data, dict):
+                return data.get("result", data) if isinstance(data.get("result"), dict) else data
+            else:
+                messages += [{"role": "assistant", "content": res.content},
+                             {"role": "user", "content": "Use a tool, or call finish with your result as JSON."}]
+                continue
+        messages.append({"role": "assistant", "content": res.content or "", "tool_calls": [
+            {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}} for c in calls
+        ]})
+        for c in calls:
+            if c.name == "finish":
+                result = c.arguments.get("result", c.arguments)
+                return result if isinstance(result, dict) else {"summary": str(result)}
+            tool = tools.get(c.name)
+            try:
+                out = await tool.fn(c.arguments) if tool else f"error: unknown tool {c.name}"
+            except Exception as e:  # tool errors go back to the model, not up the stack
+                out = f"error: {e}"
+            messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": _clip(out)})
+    return {"summary": "agent ran out of steps", "incomplete": True}
+
+
+async def run_round(orch: "Orchestrator", p: Project, stage: Stage, round_no: int, specs: list[AgentSpec]) -> list[dict[str, Any]]:
+    sem = asyncio.Semaphore(orch.settings.max_parallel_agents)
+    runs = [AgentRun(stage=stage, round=round_no, name=s.name, role=s.role, task=s.task[:500]) for s in specs]
+    p.runs.extend(runs)
+    for r in runs:
+        orch.publish_run(p, r)
+
+    async def one(spec: AgentSpec, run: AgentRun) -> dict[str, Any]:
+        async with sem:
+            run.status, run.started_at = "running", now()
+            orch.publish_run(p, run)
+            try:
+                result = await run_agent(orch, p, spec, run)
+                run.status = "done"
+            except Exception as e:
+                log.exception("agent %s failed", spec.name)
+                result = {"error": str(e)[:300]}
+                run.status = "failed"
+            run.ended_at = now()
+            run.output = _clip(result, 4000)
+            orch.publish_run(p, run)
+            return result
+
+    results = await asyncio.gather(*(one(s, r) for s, r in zip(specs, runs)))
+    orch.save(p)
+    return list(results)

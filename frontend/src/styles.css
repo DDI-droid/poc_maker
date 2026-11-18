@@ -169,6 +169,20 @@ code, pre { font-family: var(--mono); font-size: 12.5px; }
 .tag.soft { background: var(--line); color: var(--muted); }
 .tag.warn { background: #3b2f0b; color: var(--warn); }
 
+/* ---------- survey ---------- */
+.survey { display: flex; flex-direction: column; gap: 4px; }
+.strategy { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
+.strategy p { margin: 0; }
+.strategy-tag { font-size: 11px; font-weight: 700; letter-spacing: 1px; padding: 4px 10px; border-radius: 8px; background: var(--grad); color: white; flex: none; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.card.hl { border-color: #3d3378; background: linear-gradient(135deg, #1b1838, #10202a); margin-bottom: 14px; }
+.card-title { font-weight: 600; display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.card ul { margin: 4px 0 0; padding-left: 18px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.tbl { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
+.tbl td { border-top: 1px solid var(--line); padding: 6px 6px; vertical-align: top; }
+details > summary.kv-k { cursor: pointer; }
+
 /* ---------- notifications ---------- */
 .notif { position: relative; }
 .bell { background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; padding: 5px 10px; position: relative; }

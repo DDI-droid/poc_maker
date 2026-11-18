@@ -11,4 +11,19 @@ if TYPE_CHECKING:
 
 Runner = Callable[["Orchestrator", Project], Awaitable[None]]
 
-RUNNERS: dict[Stage, Runner] = {}
+def _runners() -> dict[Stage, Runner]:
+    from . import survey
+
+    return {Stage.SURVEY: survey.run}
+
+
+class _Lazy(dict):
+    """Imports stage modules on first use (they import the orchestrator's dependencies)."""
+
+    def get(self, key, default=None):  # type: ignore[override]
+        if not self:
+            self.update(_runners())
+        return super().get(key, default)
+
+
+RUNNERS: dict[Stage, Runner] = _Lazy()
