@@ -1,0 +1,212 @@
+"""The orchestrator: owns a project's pipeline and moves it through the stages.
+
+intake -> clarify (chat with the user) -> survey -> plan -> develop -> deploy -> live (chat keeps iterating)
+
+Each stage lives in its own module under `stages/`; this class holds the shared services (store, events, LLM,
+question broker), runs at most one pipeline task per project, and routes user messages to the right place.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Awaitable, Callable
+
+from .config import get_settings
+from .connectors import get_connectors
+from .domain import Attachment, Message, Project, Question, Stage, now
+from .ingest import ingest
+from .llm import LLM
+from .store import EventBus, ProjectStore
+
+log = logging.getLogger(__name__)
+
+
+class Orchestrator:
+    def __init__(self, store: ProjectStore, bus: EventBus, llm: LLM) -> None:
+        self.store, self.bus, self.llm = store, bus, llm
+        self.settings = get_settings()
+        self.connectors = get_connectors()
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._waiters: dict[str, asyncio.Future[str]] = {}  # question id -> future
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._pending: set[str] = set()  # projects with user messages that arrived mid-step
+
+    # ---------- helpers used by every stage ----------
+
+    def lock(self, pid: str) -> asyncio.Lock:
+        return self._locks.setdefault(pid, asyncio.Lock())
+
+    def save(self, p: Project, *, broadcast: bool = True) -> None:
+        self.store.save(p)
+        if broadcast:
+            self.bus.publish(p.id, "project", project=summary(p))
+
+    def status(self, p: Project, line: str) -> None:
+        p.status_line = line
+        self.save(p, broadcast=False)
+        self.bus.publish(p.id, "status", status_line=line, busy=p.busy, stage=p.stage.value)
+
+    def set_stage(self, p: Project, stage: Stage) -> None:
+        p.stage = stage
+        self.save(p)
+        self.bus.publish(p.id, "stage", stage=stage.value)
+
+    def say(self, p: Project, content: str, **meta) -> Message:
+        m = Message(role="assistant", content=content, meta=meta)
+        p.messages.append(m)
+        self.save(p, broadcast=False)
+        self.bus.publish(p.id, "message", message=m.model_dump())
+        return m
+
+    async def ask_user(
+        self,
+        p: Project,
+        asked_by: str,
+        text: str,
+        *,
+        options: list[str] | None = None,
+        blocking: bool = True,
+        blocks: list[str] | None = None,
+        context: str = "",
+        wait: bool = True,
+    ) -> str | Question:
+        """Raise a question as a UI notification. With wait=True, suspend until the user answers."""
+        q = Question(asked_by=asked_by, stage=p.stage, text=text, options=options or [], blocking=blocking,
+                     blocks=blocks or [], context=context)
+        p.questions.append(q)
+        self.save(p, broadcast=False)
+        fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self._waiters[q.id] = fut
+        self.bus.publish(p.id, "question", question=q.model_dump())
+        if not wait:
+            return q
+        return await fut
+
+    def answer_question(self, pid: str, qid: str, answer: str) -> Question:
+        p = self._project(pid)
+        q = next((q for q in p.questions if q.id == qid), None)
+        if q is None:
+            raise KeyError(qid)
+        if q.answer is None:
+            q.answer, q.answered_at = answer, now()
+            self.save(p, broadcast=False)
+            self.bus.publish(pid, "answer", question=q.model_dump())
+        fut = self._waiters.pop(qid, None)
+        if fut and not fut.done():
+            fut.set_result(answer)
+        return q
+
+    def pending_answer(self, qid: str) -> asyncio.Future[str] | None:
+        return self._waiters.get(qid)
+
+    def transcript(self, p: Project, limit: int = 30) -> str:
+        att = {a.id: a for a in p.attachments}
+        lines = []
+        for m in p.messages[-limit:]:
+            if m.role == "system":
+                continue
+            files = ", ".join(att[i].filename for i in m.attachments if i in att)
+            lines.append(f"{m.role.upper()}: {m.content}" + (f"  [attached: {files}]" if files else ""))
+        return "\n".join(lines)
+
+    def attachment_digests(self, p: Project, per_file: int = 4000) -> str:
+        if not p.attachments:
+            return "(no attachments)"
+        return "\n\n".join(
+            f"### {a.filename} ({a.kind})\n{a.digest[:per_file]}" for a in p.attachments
+        )
+
+    def _project(self, pid: str) -> Project:
+        p = self.store.get(pid)
+        if p is None:
+            raise KeyError(pid)
+        return p
+
+    # ---------- entry points from the API ----------
+
+    async def add_files(self, pid: str, files: list[tuple[str, bytes, str | None]]) -> list[Attachment]:
+        p = self._project(pid)
+        out = []
+        for name, data, mime in files:
+            self.status(p, f"Reading {name}...")
+            att = await ingest(self.llm, self.store.dir(pid), name, data, mime)
+            p.attachments.append(att)
+            out.append(att)
+            self.bus.publish(pid, "attachment", attachment=att.model_dump())
+        self.save(p)
+        return out
+
+    async def user_message(self, pid: str, text: str, attachment_ids: list[str]) -> Message:
+        p = self._project(pid)
+        m = Message(role="user", content=text, attachments=attachment_ids)
+        p.messages.append(m)
+        self.save(p, broadcast=False)
+        self.bus.publish(pid, "message", message=m.model_dump())
+        self.run(pid, self._route_message)
+        return m
+
+    def run(self, pid: str, step: Callable[[Project], Awaitable[None]]) -> None:
+        """Start a pipeline step unless one is already running (a running step reads new messages itself)."""
+        task = self._tasks.get(pid)
+        if task and not task.done():
+            self._pending.add(pid)
+            return
+        self._tasks[pid] = asyncio.create_task(self._guard(pid, step))
+
+    async def _guard(self, pid: str, step: Callable[[Project], Awaitable[None]]) -> None:
+        p = self._project(pid)
+        p.busy = True
+        self.save(p)
+        try:
+            await step(p)
+            # Messages that arrived while the step ran get their own pass (clarify answers, change requests).
+            while pid in self._pending:
+                self._pending.discard(pid)
+                await self._route_message(p)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # surface every failure in the UI instead of dying silently
+            log.exception("pipeline step failed for %s", pid)
+            p.error = str(e)[:500]
+            self.say(p, f"Something went wrong: {e}. Send a message to retry.", error=True)
+        finally:
+            p.busy = False
+            self.save(p)
+            self.bus.publish(pid, "status", status_line=p.status_line, busy=False, stage=p.stage.value)
+
+    async def _route_message(self, p: Project) -> None:
+        from .stages import clarify
+
+        if p.stage in (Stage.INTAKE, Stage.CLARIFY):
+            await clarify.step(self, p)
+        else:
+            # Later stages (survey/plan/develop/live) consume chat as change requests; wired in later epochs.
+            self.say(p, f"Noted. The {p.stage.value} stage will take this into account.")
+
+    async def advance(self, p: Project) -> None:
+        """Run the stages after clarification in order, as far as they are implemented."""
+        from . import stages
+
+        for stage in (Stage.SURVEY, Stage.PLAN, Stage.DEVELOP, Stage.DEPLOY):
+            runner = stages.RUNNERS.get(stage)
+            if runner is None:
+                self.set_stage(p, stage)
+                self.status(p, f"{stage.value.title()} stage is not built yet.")
+                return
+            self.set_stage(p, stage)
+            await runner(self, p)
+        self.set_stage(p, Stage.LIVE)
+
+
+def summary(p: Project) -> dict:
+    return {
+        "id": p.id,
+        "name": p.name,
+        "stage": p.stage.value,
+        "busy": p.busy,
+        "status_line": p.status_line,
+        "updated_at": p.updated_at,
+        "open_questions": sum(1 for q in p.questions if q.answer is None),
+        "deployment": p.deployment,
+    }

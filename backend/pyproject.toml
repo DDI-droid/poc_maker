@@ -1,0 +1,39 @@
+[project]
+name = "pocmaker"
+version = "0.1.0"
+description = "POC Maker: turns an idea (text, images, video, documents) into a deployed, working POC"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "httpx>=0.27",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "python-multipart>=0.0.9",
+    "sse-starlette>=2.1",
+    "pypdf>=4.2",
+    "python-docx>=1.1",
+    "python-pptx>=0.6.23",
+    "openpyxl>=3.1",
+    "pillow>=10.3",
+    "opencv-python-headless>=4.10",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+viz = ["manim>=0.18"]
+
+[dependency-groups]
+dev = ["pytest>=8.2", "pytest-asyncio>=0.23"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pocmaker"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

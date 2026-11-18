@@ -1,0 +1,45 @@
+# Model routing for POC Maker. Every provider must serve the OpenAI-compatible /v1/chat/completions API.
+# Keys are read from the environment variable named in api_key_env (put them in backend/.env, never here).
+providers:
+  ollama:
+    base_url: http://127.0.0.1:11434/v1
+  # Sutradhar gateway (local API). Fill in base_url / key env once confirmed, then point roles at it.
+  sutradhar:
+    base_url: http://127.0.0.1:8000/v1
+    api_key_env: SUTRADHAR_API_KEY
+
+roles:
+  orchestrator:
+    provider: ollama
+    model: qwen3.5:9b
+    extra_body: {reasoning_effort: none}
+    temperature: 0.3
+    max_tokens: 4096
+  planner:
+    provider: ollama
+    model: qwen3.5:9b
+    extra_body: {reasoning_effort: low}
+    temperature: 0.2
+    max_tokens: 8192
+  researcher:
+    provider: ollama
+    model: qwen3.5:9b
+    extra_body: {reasoning_effort: none}
+    temperature: 0.3
+  security:
+    provider: ollama
+    model: qwen3.5:9b
+    extra_body: {reasoning_effort: none}
+    temperature: 0.0
+  coder:
+    provider: ollama
+    model: qwen3.5:9b
+    extra_body: {reasoning_effort: none}
+    temperature: 0.2
+    max_tokens: 8192
+  vision:
+    provider: ollama
+    model: qwen3.5:9b
+    extra_body: {reasoning_effort: none}
+    supports_vision: true
+default_role: orchestrator

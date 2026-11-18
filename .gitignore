@@ -6,3 +6,13 @@
 .omas/desk-state.json
 .omas/desk-log.jsonl
 .omas/report-desk-log.jsonl
+
+# POC Maker
+data/
+.env
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+node_modules/
+frontend/dist/

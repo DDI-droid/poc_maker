@@ -1,0 +1,148 @@
+"""HTTP API + SSE event stream. Serves the built React UI from frontend/dist when present."""
+
+from __future__ import annotations
+
+import json
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from sse_starlette.sse import EventSourceResponse
+
+from .config import get_settings
+from .llm import LLM
+from .orchestrator import Orchestrator, summary
+from .store import EventBus, ProjectStore
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+state: dict = {}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    llm = LLM()
+    store, bus = ProjectStore(), EventBus()
+    state.update(store=store, bus=bus, llm=llm, orch=Orchestrator(store, bus, llm))
+    yield
+    await llm.aclose()
+
+
+app = FastAPI(title="POC Maker", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+def orch() -> Orchestrator:
+    return state["orch"]
+
+
+def project_or_404(pid: str):
+    p = state["store"].get(pid)
+    if p is None:
+        raise HTTPException(404, "project not found")
+    return p
+
+
+class CreateProject(BaseModel):
+    name: str | None = None
+
+
+class Answer(BaseModel):
+    answer: str
+
+
+@app.get("/api/health")
+async def health():
+    llm: LLM = state["llm"]
+    return {"ok": True, "roles": llm.describe(), "providers": await llm.health()}
+
+
+@app.get("/api/projects")
+def list_projects():
+    return [summary(p) for p in state["store"].list()]
+
+
+@app.post("/api/projects")
+def create_project(body: CreateProject):
+    return state["store"].create(body.name).model_dump()
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: str):
+    return project_or_404(pid).model_dump()
+
+
+@app.delete("/api/projects/{pid}")
+def delete_project(pid: str):
+    project_or_404(pid)
+    state["store"].delete(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/messages")
+async def post_message(pid: str, text: str = Form(""), files: list[UploadFile] = File(default=[])):
+    project_or_404(pid)
+    if not text.strip() and not files:
+        raise HTTPException(400, "empty message")
+    payload = [(f.filename or "upload", await f.read(), f.content_type) for f in files]
+    atts = await orch().add_files(pid, payload) if payload else []
+    msg = await orch().user_message(pid, text.strip() or "(see attachments)", [a.id for a in atts])
+    return {"message": msg.model_dump(), "attachments": [a.model_dump() for a in atts]}
+
+
+@app.post("/api/projects/{pid}/questions/{qid}/answer")
+def answer(pid: str, qid: str, body: Answer):
+    project_or_404(pid)
+    try:
+        return orch().answer_question(pid, qid, body.answer).model_dump()
+    except KeyError:
+        raise HTTPException(404, "question not found")
+
+
+@app.get("/api/projects/{pid}/files/{path:path}")
+def project_file(pid: str, path: str):
+    """Uploads, thumbnails, plan renders. Confined to the project directory."""
+    project_or_404(pid)
+    root = state["store"].dir(pid).resolve()
+    f = (root / path).resolve()
+    if not f.is_relative_to(root) or not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f)
+
+
+@app.get("/api/projects/{pid}/events")
+async def events(pid: str):
+    project_or_404(pid)
+    bus: EventBus = state["bus"]
+
+    async def gen():
+        yield {"event": "hello", "data": json.dumps({"project_id": pid})}
+        async for ev in bus.subscribe(pid):
+            yield {"event": ev.type, "data": ev.model_dump_json()}
+
+    return EventSourceResponse(gen(), ping=15)
+
+
+dist: Path = get_settings().frontend_dist
+if dist.is_dir():
+    app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        f = (dist / path).resolve()
+        if path and f.is_file() and f.is_relative_to(dist.resolve()):
+            return FileResponse(f)
+        return FileResponse(dist / "index.html")
+
+
+def main() -> None:
+    import uvicorn
+
+    s = get_settings()
+    uvicorn.run("pocmaker.api:app", host=s.host, port=s.port, reload=False)
