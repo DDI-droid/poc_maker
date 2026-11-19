@@ -108,21 +108,24 @@ async def osv_vulns(name: str, ecosystem: str, version: str | None = None) -> di
                 "summaries": [(v.get("summary") or "")[:120] for v in vulns[:5]]}
 
 
-def research_tools(connectors: list[Connector]) -> list[Tool]:
+def research_tools(connectors: list[Connector], github: bool = False) -> list[Tool]:
     async def dpa(a: dict[str, Any]) -> Any:
         out = []
         for c in connectors:
             out += [x.model_dump() for x in await c.search(a.get("query", ""), limit=6)]
         return out or "no internal assets matched"
 
-    return [
-        Tool("search_dpa", "Search DPA's internal AI platform and repositories for reusable assets.",
-             obj({"query": S}), dpa),
+    gh = [
         Tool("search_github", "Search GitHub repositories (open-source apps/libraries close to the idea). "
              "Supports GitHub qualifiers, e.g. 'invoice ocr language:python stars:>50'.",
              obj({"query": S}), lambda a: github_search(a.get("query", ""))),
         Tool("github_repo", "Details + README excerpt for one GitHub repo, by 'owner/name'.",
              obj({"full_name": S}), lambda a: github_repo(a.get("full_name", ""))),
+    ]
+    return [
+        Tool("search_dpa", "Search DPA's internal AI platform and repositories for reusable assets.",
+             obj({"query": S}), dpa),
+        *(gh if github else []),
         Tool("search_npm", "Search npm for frontend/JS components and libraries.",
              obj({"query": S}), lambda a: npm_search(a.get("query", ""))),
         Tool("pypi_info", "Look up a Python package on PyPI by exact name.",
@@ -130,10 +133,11 @@ def research_tools(connectors: list[Connector]) -> list[Tool]:
     ]
 
 
-def security_tools() -> list[Tool]:
+def security_tools(github: bool = False) -> list[Tool]:
+    gh = [Tool("github_repo", "Repo metadata (license, archived, stars, last push, README) by 'owner/name'.",
+               obj({"full_name": S}), lambda a: github_repo(a.get("full_name", "")))]
     return [
-        Tool("github_repo", "Repo metadata (license, archived, stars, last push, README) by 'owner/name'.",
-             obj({"full_name": S}), lambda a: github_repo(a.get("full_name", ""))),
+        *(gh if github else []),
         Tool("osv_vulns", "Known vulnerabilities from the OSV database. ecosystem: npm | PyPI | Go | crates.io.",
              {"type": "object", "properties": {"name": S, "ecosystem": S, "version": S}, "required": ["name", "ecosystem"]},
              lambda a: osv_vulns(a.get("name", ""), a.get("ecosystem", "npm"), a.get("version") or None)),

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from .. import secrets
 from ..agents import AgentSpec, run_round
 from ..domain import Project, Stage
 from ..workspace import Workspace
@@ -102,15 +103,14 @@ def _start_cmd(root: Path) -> str:
     return json.dumps(["sh", "-c", f"uvicorn {asgi_target(root)} --host 0.0.0.0 --port ${{PORT}}"])
 
 
-def _llm_env(orch: "Orchestrator") -> dict[str, str]:
-    """Point the POC's own model calls at the coder role's provider (reachable from the container)."""
-    rm = orch.llm.config.role("coder")
-    prov = orch.llm.config.providers[rm.provider]
-    base = prov.base_url.replace("127.0.0.1", "host.docker.internal").replace("localhost", "host.docker.internal")
-    env = {"LLM_BASE_URL": base, "LLM_MODEL": rm.model}
-    if prov.api_key:
-        env["LLM_API_KEY"] = prov.api_key
-    return env
+POC_LLM_DEFAULTS = {"LLM_BASE_URL": "https://api.openai.com/v1", "LLM_MODEL": "gpt-6-luna"}
+
+
+def _app_env(p: Project) -> dict[str, str]:
+    """Env for the POC: non-secret AI defaults + only the keys the user supplied for THIS project.
+
+    Never POC Maker's own provider keys (owner's rule): a POC that needs a key asks the user for its own."""
+    return {**POC_LLM_DEFAULTS, **secrets.env_for(p)}
 
 
 async def _fix(orch: "Orchestrator", p: Project, ws: Workspace, logs: str, attempt: int) -> None:
@@ -130,10 +130,10 @@ async def deploy_docker(orch: "Orchestrator", p: Project, ws: Workspace, port: i
         code, logs = await sh("docker", "build", "-t", image, ".", cwd=ws.root, timeout=1800)
         if code == 0:
             await sh("docker", "rm", "-f", name, timeout=60)
-            env_args = [a for k, v in _llm_env(orch).items() for a in ("-e", f"{k}={v}")]
+            env_args = [a for k, v in _app_env(p).items() for a in ("-e", f"{k}={v}")]
             code, out = await sh("docker", "run", "-d", "--name", name, "--restart", "unless-stopped",
                                  "--add-host=host.docker.internal:host-gateway", "-e", f"PORT={port}", *env_args,
-                                 "-p", f"{host_port}:{port}", image, timeout=120)
+                                 "-p", f"127.0.0.1:{host_port}:{port}", image, timeout=120)  # this machine only
             if code == 0:
                 orch.status(p, "Waiting for the container to answer...")
                 url = f"http://127.0.0.1:{host_port}"
@@ -166,8 +166,10 @@ async def deploy_process(orch: "Orchestrator", p: Project, ws: Workspace, port: 
         await sh("bash", "-lc", "uv venv -q --allow-existing .venv && uv pip install -q --python .venv/bin/python -r requirements.txt",
                  cwd=root, timeout=900)
     py = root / ".venv" / "bin" / "python"
-    start = f"{py if py.exists() else 'python3'} -m uvicorn {asgi_target(root)} --host 0.0.0.0 --port {host_port}"
-    env = {**os.environ, "PORT": str(host_port), **{k: v.replace("host.docker.internal", "127.0.0.1") for k, v in _llm_env(orch).items()}}
+    start = f"{py if py.exists() else 'python3'} -m uvicorn {asgi_target(root)} --host 127.0.0.1 --port {host_port}"
+    # A clean env: POC Maker's own keys (OPENAI_API_KEY etc. from its .env) must not leak into the POC.
+    base = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "SHELL")}
+    env = {**base, "PORT": str(host_port), **_app_env(p)}
     log = open(root / ".pocmaker-run.log", "w")
     proc = await asyncio.create_subprocess_shell(start, cwd=root, env=env,
                                                  stdout=log, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
@@ -186,6 +188,8 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         (ws.root / "Dockerfile").write_text(DEFAULT_DOCKERFILE.format(port=port, cmd=_start_cmd(ws.root)))
     if not (ws.root / ".dockerignore").exists():
         (ws.root / ".dockerignore").write_text(".venv\nnode_modules\nfrontend/node_modules\n.git\n__pycache__\n*.log\n")
+    # Keys the code reads that the plan didn't list: ask the user for them too (non-blocking).
+    secrets.register(orch, p, sorted(secrets.scan_workspace(ws.root)), asked_by="deploy")
     host_port = (p.deployment or {}).get("port") or free_port(orch.settings.deploy_port_start)
     use_docker = await docker_available()
     dep = await (deploy_docker if use_docker else deploy_process)(orch, p, ws, port, int(host_port))
@@ -195,8 +199,12 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     orch.bus.publish(p.id, "deployment", deployment=dep)
     if dep["status"] == "running":
         how = "in Docker" if dep["mode"] == "docker" else "as a local process (Docker not available yet)"
-        orch.say(p, f"**Your POC is live** {how}: [{dep['url']}]({dep['url']})\n\nKeep chatting to change anything; "
-                    "I'll rebuild and redeploy.", kind="deployed")
+        waiting = [s for s in p.secrets if s.status != "provided"]
+        keys_note = ("\n\nWaiting for your keys: " + ", ".join(f"{s.service} (`{s.name}`)" for s in waiting)
+                     + ". Those features stay off until you add them in the Deploy tab → Keys; the POC restarts with them."
+                     if waiting else "")
+        orch.say(p, f"**Your POC is live** {how}: [{dep['url']}]({dep['url']}){keys_note}\n\nKeep chatting to change "
+                    "anything; I'll rebuild and redeploy.", kind="deployed")
     else:
         orch.say(p, f"Deployment failed ({dep['mode']}). Last logs:\n```\n{dep.get('logs', '')[-1500:]}\n```\n"
                     "Tell me what to change, or send any message to retry.", kind="deploy-failed", error=True)

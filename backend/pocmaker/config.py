@@ -1,9 +1,10 @@
 """Settings and model routing.
 
 Models are configured per *role* (orchestrator, planner, researcher, coder, security, vision) in
-`models.yaml` (path from POCMAKER_MODELS, default ./models.yaml next to the backend). Every provider
-must speak the OpenAI-compatible chat-completions API (Ollama, vLLM, the Sutradhar gateway, ...).
-Keys come from environment variables named in the yaml, never from the yaml itself.
+`models.yaml` (path from POCMAKER_MODELS_FILE, default ./models.yaml next to the backend). Every provider
+must speak the OpenAI-compatible chat-completions API (Ollama, vLLM, OpenAI, the Sutradhar gateway, ...).
+Keys come from environment variables named in the yaml, never from the yaml itself. Those variables may be set
+in the shell or in a `.env` file at the repo root or in backend/ (both git-ignored); the shell wins.
 """
 
 from __future__ import annotations
@@ -13,15 +14,22 @@ from functools import lru_cache
 from pathlib import Path
 
 import yaml
+from dotenv import load_dotenv
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = BACKEND_DIR.parent
+ENV_FILES = (REPO_DIR / ".env", BACKEND_DIR / ".env")
+
+# Load provider keys (OPENAI_API_KEY, SUTRADHAR_API_KEY, ...) into the process environment. pydantic-settings
+# alone only reads POCMAKER_* fields from .env and never exports anything, so keys there were invisible.
+for _f in ENV_FILES:
+    load_dotenv(_f, override=False)
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="POCMAKER_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="POCMAKER_", env_file=ENV_FILES, extra="ignore")
 
     data_dir: Path = REPO_DIR / "data"
     models_file: Path = BACKEND_DIR / "models.yaml"
@@ -37,8 +45,13 @@ class Settings(BaseSettings):
     # Clone the survey's "base" repo into the workspace for adapt strategies. Off by default: small models get
     # lost in large codebases; the survey still feeds the plan as reference.
     adapt_clone: bool = False
+    # GitHub research (search_github / github_repo tools, GitHub as a survey source, cloning a GitHub base).
+    # Off for now: not finished, and unauthenticated search hits GitHub's rate limit. POCMAKER_GITHUB_ENABLED=true.
+    github_enabled: bool = False
     # Fix-and-verify iterations after the build (deterministic checks -> integrator agent -> checks...).
     integrate_iterations: int = 3
+    # Design review rounds: screenshots -> vision model review -> UI fix agent (0 turns it off).
+    ui_review_rounds: int = 2
 
 
 class Provider(BaseModel):
@@ -54,12 +67,18 @@ class Provider(BaseModel):
 class RoleModel(BaseModel):
     provider: str
     model: str
-    temperature: float = 0.3
+    # None = don't send it (OpenAI reasoning models accept only their default).
+    temperature: float | None = 0.3
     max_tokens: int = 4096
+    # Request field carrying max_tokens: OpenAI's newer models require "max_completion_tokens".
+    token_param: str = "max_tokens"
     supports_tools: bool = True
     supports_vision: bool = False
     # Provider-specific request fields, e.g. {"reasoning_effort": "none"} to turn off thinking on Ollama.
     extra_body: dict = {}
+    # Applied on top of extra_body when a call sends tools, e.g. {"reasoning_effort": "none"}: OpenAI's
+    # gpt-6-luna rejects function tools with reasoning on in /v1/chat/completions.
+    tool_extra_body: dict = {}
 
 
 class ModelConfig(BaseModel):

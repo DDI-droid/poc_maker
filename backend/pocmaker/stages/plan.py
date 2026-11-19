@@ -12,7 +12,9 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
+from .. import secrets
 from ..agents import AgentSpec, run_round
+from .develop import files_index
 from ..domain import Project, Stage
 
 if TYPE_CHECKING:
@@ -33,18 +35,34 @@ Rules:
     data/                  seed / mock data files
     README.md
   The container runs `uvicorn app.main:app --host 0.0.0.0 --port 8000` (POC Maker supplies the Dockerfile).
-- Model calls inside the POC go to an OpenAI-compatible endpoint read from env (LLM_BASE_URL, LLM_MODEL, LLM_API_KEY).
+- Keys and AI inside the POC: the POC never ships with or borrows anyone's key. Every key/token it needs is read from
+  an environment variable at runtime and listed in "secrets" (the user is asked for their own key). For model calls use
+  the OpenAI chat-completions API with env LLM_API_KEY (secret), LLM_BASE_URL (default https://api.openai.com/v1) and
+  LLM_MODEL (default gpt-6-luna); send "max_completion_tokens" (never "max_tokens") and no "temperature" (reasoning
+  models reject both). Without the key the app must still run: the AI feature shows a clear "add your OpenAI key to
+  enable this" state instead of failing. Don't use AI where the brief rules out cloud APIs.
 - 5-10 tasks. Each task is one coding agent's job: a coherent set of 1-4 files it fully owns, listed in "files".
   No two tasks write the same file. Keep dependencies minimal so many tasks run in parallel.
-- The UI must look polished: a consistent theme, real layout, empty/loading states, sample data preloaded.
+- The UI must look polished and be obvious at first glance; it is judged from screenshots by a strict designer.
+  Design it in "ui" first: the screens/views, the navigation between them, what is on the first screen (core content
+  and the primary action, never a marketing hero), the layout (header + centered container, grids/columns) and the
+  visual direction (palette, density, typography). Preload realistic sample data so nothing is empty.
+- Frontend ownership (styles must match components): one app-shell task owns frontend/package.json, index.html,
+  src/main.tsx, src/App.tsx, src/App.css and src/theme.css (CSS variables + base styles for body, headings, buttons,
+  inputs, cards) and the overall layout/navigation. Every other frontend task owns whole components as pairs
+  src/components/Foo.tsx + src/components/Foo.css and styles every class it uses in its own CSS file. No separate
+  "styles" task; no task owns a stylesheet for components it doesn't write. At most 3 frontend tasks.
 - If something essential is genuinely ambiguous, use ask_user with blocking=true (planning waits). Ask at most 2.
 
 finish result shape:
 {"summary": "<2-3 sentences>", "stack": {"frontend": "...", "backend": "...", "data": "...", "ai": "..."},
  "architecture": [{"name": "...", "kind": "frontend|backend|data|ai|infra", "description": "..."}],
+ "ui": {"screens": [{"name": "...", "purpose": "...", "content": "..."}], "navigation": "...",
+        "first_screen": "<what the user sees and can do immediately>", "layout": "...", "visual_style": "..."},
  "tasks": [{"id": "t1", "title": "...", "area": "frontend|backend|data|ai|infra|docs",
             "description": "<precise spec: behaviour, API routes, components, data shapes>",
             "files": ["relative/path", "..."], "depends_on": ["t0"]}],
+ "secrets": [{"name": "LLM_API_KEY", "service": "OpenAI", "purpose": "<what the key powers>"}],  // [] if none
  "run": {"port": 8000},
  "acceptance": ["<checks that prove the POC works>"]}"""
 
@@ -105,14 +123,16 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     task = (
         f"## Brief\n{json.dumps(p.brief.model_dump() if p.brief else {}, indent=1)}\n\n"
         f"## Survey of works\n{json.dumps({k: v for k, v in (p.survey or {}).items() if k != 'findings'}, indent=1)[:9000]}\n\n"
-        f"## Conversation\n{orch.transcript(p, limit=12)}\n\nProduce the plan and call finish."
+        f"## Conversation\n{orch.transcript(p, limit=12)}\n\n"
+        + (f"## User's files (copied into the workspace before the build)\n{idx}\n\n" if (idx := files_index(p)) else "")
+        + "Produce the plan and call finish."
     )
     spec = AgentSpec(name="planner", role="planner", system=PLANNER, task=task, tools=[], max_steps=4,
                      result_hint='{"summary": "...", "stack": {...}, "architecture": [...], "tasks": [...], "run": {...}, "acceptance": [...]}')
     [result] = await run_round(orch, p, Stage.PLAN, 1, [spec])
     if not result.get("tasks"):
         # The agent loop can end without a usable plan on small models; ask once more, directly.
-        result = await orch.llm.complete_json("planner", PLANNER, task)
+        result = await orch.llm.complete_json("planner", PLANNER, task, purpose="plan:fallback-json")
     plan = normalise(result)
     plan["animation"] = None
     p.plan = plan
@@ -123,6 +143,8 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         f"**Plan ready**: {len(plan['tasks'])} tasks in {plan['waves']} parallel waves.\n\n{plan['summary']}",
         kind="plan",
     )
+    # Keys the POC needs: ask the user for their own (never POC Maker's). Non-blocking: the build goes on.
+    secrets.register(orch, p, plan.get("secrets") or [], asked_by="planner")
     asyncio.create_task(_animate(orch, p))
 
 

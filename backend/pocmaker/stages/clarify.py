@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..costs import set_scope
 from ..domain import Brief, Project, Stage
 
 if TYPE_CHECKING:
@@ -57,13 +58,14 @@ async def step(orch: "Orchestrator", p: Project) -> None:
         rounds_left = 0
     must_ask = MUST_ASK if p.clarify_rounds == 0 and not go_ahead and rounds_left > 0 else ""
     out = await orch.llm.complete_json(
-        "orchestrator", SYSTEM.format(rounds_left=rounds_left, must_ask=must_ask), user
+        "orchestrator", SYSTEM.format(rounds_left=rounds_left, must_ask=must_ask), user, purpose="clarify:turn"
     )
     if must_ask and not (out.get("action") == "ask" and out.get("questions")):
         # Small models skip the questions; insist once, in code rather than hope.
         out = await orch.llm.complete_json(
             "orchestrator", SYSTEM.format(rounds_left=rounds_left, must_ask=must_ask),
             user + "\n\nYou must reply with action \"ask\" and 2-3 questions, each with 2-4 options.",
+            purpose="clarify:insist-questions",
         )
 
     if out.get("action") == "ask" and out.get("questions") and rounds_left > 0:
@@ -82,10 +84,12 @@ async def step(orch: "Orchestrator", p: Project) -> None:
         out = await orch.llm.complete_json(
             "orchestrator", SYSTEM.format(rounds_left=0, must_ask=""),
             user + "\n\nNo more questions are allowed. Produce the brief now (action \"ready\").",
+            purpose="clarify:force-brief",
         )
     brief = Brief.model_validate(out.get("brief") or {})
     p.brief = brief
     p.name = brief.title or p.name
+    set_scope(project_name=p.name)  # cost ledger: later calls in this step carry the real name
     orch.save(p)
     orch.say(p, out.get("message") or f"Got it. Building **{brief.title}**.", kind="brief", brief=brief.model_dump())
     orch.bus.publish(p.id, "brief", brief=brief.model_dump())

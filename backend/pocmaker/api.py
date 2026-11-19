@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
+from . import secrets
 from .config import get_settings
 from .llm import LLM
 from .orchestrator import Orchestrator, summary
@@ -82,6 +83,7 @@ def get_project(pid: str):
 def delete_project(pid: str):
     project_or_404(pid)
     state["store"].delete(pid)
+    secrets.delete_project(pid)
     return {"ok": True}
 
 
@@ -92,7 +94,8 @@ async def post_message(pid: str, text: str = Form(""), files: list[UploadFile] =
         raise HTTPException(400, "empty message")
     payload = [(f.filename or "upload", await f.read(), f.content_type) for f in files]
     atts = await orch().add_files(pid, payload) if payload else []
-    msg = await orch().user_message(pid, text.strip() or "(see attachments)", [a.id for a in atts])
+    top = [a.id for a in atts if "archive" not in a.meta]  # a zip shows as one chip; its members are in Files
+    msg = await orch().user_message(pid, text.strip() or "(see attachments)", top)
     return {"message": msg.model_dump(), "attachments": [a.model_dump() for a in atts]}
 
 
@@ -109,11 +112,65 @@ async def resume(pid: str):
 
 @app.post("/api/projects/{pid}/questions/{qid}/answer")
 async def answer(pid: str, qid: str, body: Answer):  # async: resolves futures on the event loop
-    project_or_404(pid)
+    p = project_or_404(pid)
+    q = next((x for x in p.questions if x.id == qid), None)
+    if q is not None and q.kind == "secret":
+        # Keys never travel as answer text (answers are stored and shown to agents): use the key endpoints.
+        raise HTTPException(400, "This question takes a key: use PUT /secrets/{name} or POST /secrets/{name}/later")
     try:
         return orch().answer_question(pid, qid, body.answer).model_dump()
     except KeyError:
         raise HTTPException(404, "question not found")
+
+
+class SecretValue(BaseModel):
+    value: str
+
+
+@app.get("/api/projects/{pid}/secrets")
+def list_secrets(pid: str):
+    """Keys this POC needs: metadata only (name, service, purpose, status, masked hint). Values are never returned."""
+    return [s.model_dump() for s in project_or_404(pid).secrets]
+
+
+@app.put("/api/projects/{pid}/secrets/{name}")
+async def put_secret(pid: str, name: str, body: SecretValue):
+    p = project_or_404(pid)
+    try:
+        req = secrets.set_value(orch(), p, name.upper(), body.value)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    _redeploy_if_live(p)
+    return req.model_dump()
+
+
+@app.post("/api/projects/{pid}/secrets/{name}/later")
+async def secret_later(pid: str, name: str):
+    p = project_or_404(pid)
+    try:
+        return secrets.later(orch(), p, name.upper()).model_dump()
+    except KeyError:
+        raise HTTPException(404, "unknown key")
+
+
+@app.delete("/api/projects/{pid}/secrets/{name}")
+async def delete_secret(pid: str, name: str):
+    p = project_or_404(pid)
+    secrets.remove(orch(), p, name.upper())
+    _redeploy_if_live(p)
+    return {"ok": True}
+
+
+def _redeploy_if_live(p) -> None:
+    """A running POC gets new keys by restarting with them (only this project's keys)."""
+    if (p.deployment or {}).get("status") == "running":
+        from .stages import deploy
+
+        async def restart(proj):
+            orch().status(proj, "Restarting the POC with your updated keys...")
+            await deploy.run(orch(), proj)
+
+        orch().run(p.id, restart)
 
 
 @app.get("/api/projects/{pid}/files/{path:path}")
@@ -146,6 +203,8 @@ if dist.is_dir():
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
+        if path == "api" or path.startswith("api/"):  # unknown API routes get a JSON 404, never the HTML page
+            raise HTTPException(404, "not found")
         f = (dist / path).resolve()
         if path and f.is_file() and f.is_relative_to(dist.resolve()):
             return FileResponse(f)

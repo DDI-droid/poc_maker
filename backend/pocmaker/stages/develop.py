@@ -14,13 +14,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import subprocess
 from typing import TYPE_CHECKING, Any
 
+from .. import visual
 from ..agents import AgentSpec, launch, run_round
 from ..domain import AgentRun, Project, Stage
 from ..workspace import Workspace
 from .deploy import free_port
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ..orchestrator import Orchestrator
@@ -30,13 +34,35 @@ FINISHED = {"done", "failed"}
 
 CODER = """You are a senior engineer on POC Maker's build team, one of several coding agents working in parallel
 on the same workspace. Implement YOUR task completely: real, working code, no placeholders, no TODOs, no
-"implement later". Use realistic sample data where real data is missing. Make the UI genuinely good-looking
-(consistent theme, spacing, typography, empty and loading states).
+"implement later". Use realistic sample data where real data is missing.
+
+UI rules (frontend tasks). The UI is judged from screenshots by a strict designer; an unstyled or cluttered page fails.
+- It is a tool, not a landing page: the core content and the primary action are visible on the first screen. No hero
+  banners, slogans or repeated taglines; one short title is enough. One disclaimer at most, in the footer.
+- Real layout: a header/top bar with the app name and navigation (if there is more than one view), a centered
+  container (max-width ~1200px, consistent side padding), grids/columns for collections, cards with clear headers.
+- Styling contract: frontend/src/theme.css (owned by the app-shell task) defines CSS variables (colors, spacing scale,
+  radius, fonts) and base styles for body, headings, links, buttons, inputs. Every component file Foo.tsx imports
+  its own Foo.css and styles EVERY className it uses there, with the theme variables. Never use a class you do not
+  style; a build check fails the build on unstyled classes.
+- Buttons and inputs always have visible text/icons with strong contrast, hover/focus states and a clear selected
+  state for toggles/tabs. Labels and values are separate elements with spacing (never "LabelValue" glued together).
+- Hierarchy: the most important number/status is largest; metadata is smaller and muted. Group related things.
+- Charts: distinct, correctly formatted axis ticks; the domain matches the data shown.
+- Responsive: works at 390px wide (stacked layout, no horizontal scroll).
 
 Project layout (fixed): app/main.py (FastAPI `app`, API under /api, serves frontend/dist at /), app/*.py modules,
 requirements.txt, frontend/ (Vite + React + TS, `npm run build` -> frontend/dist), data/ (seed data), README.md.
 Imports between backend modules use the `app.` package (e.g. `from app.services import x`); add app/__init__.py
 if your task owns the package root.
+
+Keys and AI:
+- Never hardcode, invent or borrow keys. Read every key/token from an environment variable at runtime (backend only,
+  never in frontend code); the user supplies their own. Model calls: OpenAI chat-completions with env LLM_API_KEY,
+  LLM_BASE_URL (default https://api.openai.com/v1), LLM_MODEL (default gpt-6-luna); send "max_completion_tokens",
+  never "max_tokens" or "temperature". If the key is missing, the feature returns a clear JSON message and the UI shows
+  "Add your OpenAI key to enable <feature>" while everything else keeps working.
+- API errors are always JSON ({"detail": ...}); the UI reads error bodies safely and never assumes success.
 
 Rules:
 - Work efficiently: read only the files you depend on, then write your files with write_file early. Writing your
@@ -56,11 +82,28 @@ failing commands and their output are below. Find the root cause of each failure
 path (backend modules import via `app.`), missing app/__init__.py, mismatched names between modules, TypeScript
 errors. Re-run the failing command with the run tool to confirm your fix. Keep the fixed layout: app/main.py,
 requirements.txt, frontend/ (build -> frontend/dist).
+For a "ui styles" failure: read the listed component files and add real, theme-consistent CSS rules for every
+listed class in the CSS file that belongs to that component (create Foo.css next to Foo.tsx and import it if
+missing), or remove classes that serve no purpose. Don't just add empty rules.
 Finish with: {"summary": "...", "fixed": ["..."]}"""
+
+UI_FIXER = """You are the UI engineer of POC Maker. The app builds and runs, but a strict product designer reviewed
+screenshots of it (desktop and mobile) and found the problems below. Fix every critical and major issue, and the
+minor ones where cheap, by editing the frontend (any file under frontend/src; frontend/index.html). Restructure the
+layout where the review asks for it: don't just tweak colors. Keep all behaviour, API calls and data flow working.
+Follow the UI rules: tool-first layout (core content and primary action on the first screen), header + centered
+container, every className styled in the component's own CSS file using the theme variables, high-contrast buttons
+with visible labels, clear hierarchy, no repeated marketing copy, responsive at 390px.
+Work efficiently: read the frontend files, then rewrite the ones that need it with write_file. Finish by running
+`cd frontend && npm run build` and fixing any error it reports.
+Finish with: {"summary": "...", "fixed": ["<issue -> what you changed>"]}"""
 
 ABSORB = """You are the orchestrator of POC Maker during the build. The user sent new messages, and/or agents
 reported follow-up needs. Turn them into new build tasks (or none if nothing needs changing). Each task is one
 coding agent's job and must list the files it owns.
+Never re-create a task that already exists in the plan: a task with status todo/running/waiting will still run and
+already covers its files, so a need aimed at those files needs no new task. Only create a task for work that no
+existing task covers, or a follow-up edit to files of a task that is already done. Most rounds need no new task.
 JSON: {"reply": "<one short sentence to the user, or empty>", "tasks": [{"id": "x1", "title": "...",
 "area": "frontend|backend|data|ai|infra|docs", "description": "...", "files": ["..."], "depends_on": []}]}"""
 
@@ -75,14 +118,78 @@ def _task_prompt(p: Project, task: dict[str, Any], ws: Workspace, contracts: lis
         f"## Product\n{json.dumps(p.brief.model_dump() if p.brief else {}, indent=1)[:3000]}\n\n"
         f"## Plan\n{plan.get('summary', '')}\nStack: {json.dumps(plan.get('stack', {}))}\n"
         f"Run: {json.dumps(plan.get('run', {}))}\n"
-        f"Architecture: {json.dumps(plan.get('architecture', []))[:2500]}\n\n"
+        f"Architecture: {json.dumps(plan.get('architecture', []))[:2500]}\n"
+        + (f"UI spec: {json.dumps(plan.get('ui'))[:2500]}\n" if plan.get("ui") else "") + "\n"
         f"## Other tasks (parallel agents)\n" + "\n".join(others) + "\n\n"
         + (f"## Interfaces published so far\n" + "\n".join(contracts)[-5000:] + "\n\n" if contracts else "")
-        + f"## Workspace files\n{json.dumps(ws.tree()[:150])}\n\n"
+        + (f"## User's files\n{idx}\n\n" if (idx := files_index(p, limit=40)) else "")
+        + f"## Workspace files\n{json.dumps([f for f in ws.tree() if not f.startswith('data/uploads/')][:150])}\n\n"
         f"## YOUR TASK ({task['id']}): {task.get('title', task['id'])}\n{task.get('description', '')}\n"
         f"Files you own: {', '.join(task.get('files', [])) or 'choose sensible paths that no other task owns'}"
         + (f"\n\n## Previous attempt failed\n{task['feedback']}\nFix this: write every owned file in full." if task.get("feedback") else "")
     )
+
+
+MAX_STAGED_BYTES = 300 * 1024 * 1024
+
+
+def ws_path(att) -> str:
+    """Where a shared file lives inside the POC workspace."""
+    return "data/" + att.path
+
+
+def ws_text_path(att) -> str | None:
+    tp = att.meta.get("text_path")
+    return "data/uploads/_text/" + tp.removeprefix("text/") if tp else None
+
+
+def files_index(p: Project, limit: int = 80) -> str:
+    """Compact list of the user's files for planner/coder prompts ('' when there are none)."""
+    files = [a for a in p.attachments if a.kind != "archive"]
+    if not files:
+        return ""
+    lines = []
+    for a in files[:limit]:
+        text = ws_text_path(a)
+        gist = " ".join(a.digest.split())[:140]
+        lines.append(f"- {ws_path(a)} ({a.kind}, {a.size:,} B)" + (f"; full text: {text}" if text else "") + f" | {gist}")
+    more = f"\n... and {len(files) - limit} more (see data/uploads/INDEX.md)" if len(files) > limit else ""
+    return ("The user's files are in the workspace (originals under data/uploads/, extracted text under "
+            "data/uploads/_text/, index in data/uploads/INDEX.md). Use them as the POC's real content/data where they "
+            "fit (load them from these paths at runtime; don't paste their content into code):\n" + "\n".join(lines) + more)
+
+
+def stage_user_files(orch: "Orchestrator", p: Project, ws: Workspace) -> str | None:
+    """Copy the user's files (and their extracted text) into the workspace's data/uploads/ once."""
+    import shutil
+
+    files = [a for a in p.attachments if a.kind != "archive"]
+    if not files or (ws.root / "data" / "uploads" / "INDEX.md").exists():
+        return None
+    src_root = orch.store.dir(p.id)
+    copied = skipped = total = 0
+    for a in files:
+        src = src_root / a.path
+        if not src.is_file() or total + a.size > MAX_STAGED_BYTES:
+            skipped += 1
+            continue
+        dst = ws.root / ws_path(a)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        total += a.size
+        copied += 1
+        if (tp := a.meta.get("text_path")) and (src_root / tp).is_file():
+            tdst = ws.root / ws_text_path(a)
+            tdst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_root / tp, tdst)
+    index = ["# User files", "", "| file | kind | bytes | extracted text | summary |", "|---|---|---|---|---|"]
+    for a in files:
+        gist = " ".join(a.digest.split())[:200].replace("|", "/")
+        index.append(f"| {ws_path(a)} | {a.kind} | {a.size} | {ws_text_path(a) or '-'} | {gist} |")
+    (ws.root / "data" / "uploads").mkdir(parents=True, exist_ok=True)
+    (ws.root / "data" / "uploads" / "INDEX.md").write_text("\n".join(index) + "\n")
+    return (f"Copied {copied} of your files ({total / 1e6:.1f} MB) into the POC's data/uploads/ so it can use them"
+            + (f"; {skipped} skipped (size limit)." if skipped else "."))
 
 
 def missing_files(ws: Workspace, task: dict[str, Any]) -> list[str]:
@@ -102,7 +209,7 @@ def _maybe_clone_base(orch: "Orchestrator", p: Project, ws: Workspace) -> str | 
     base = s.get("base") or {}
     url = str(base.get("url") or "")
     rejected = {str(x.get("name", "")).lower() for x in s.get("security", []) if x.get("verdict") == "reject"}
-    if not orch.settings.adapt_clone or s.get("strategy") != "adapt" or not url.startswith("https://github.com/") or ws.tree():
+    if not (orch.settings.adapt_clone and orch.settings.github_enabled) or s.get("strategy") != "adapt" or not url.startswith("https://github.com/") or ws.tree():
         return None
     if any(r and r in url.lower() for r in rejected):
         return None
@@ -131,13 +238,21 @@ async def _absorb(orch: "Orchestrator", p: Project, user_msgs: list[str], needs:
         "orchestrator", ABSORB,
         f"## Plan tasks\n{json.dumps([{k: t.get(k) for k in ('id', 'title', 'files', 'status')} for t in plan.get('tasks', [])])}\n\n"
         f"## New user messages\n{json.dumps(user_msgs)}\n\n## Agent follow-up needs\n{json.dumps(needs)}",
+        purpose="develop:absorb-changes",
     )
     if out.get("reply") and user_msgs:
         orch.say(p, out["reply"], kind="build-update")
     ids = {t["id"] for t in plan.get("tasks", [])}
+    # Files still owned by unfinished tasks: a new task touching them would duplicate work and fight over ownership.
+    pending_files = {f for t in plan.get("tasks", []) if t.get("status") not in FINISHED for f in t.get("files", [])}
+    titles = {str(t.get("title", "")).strip().lower() for t in plan.get("tasks", [])}
     added = 0
     for t in out.get("tasks", [])[: max(0, MAX_EXTRA_TASKS - extra)]:
         if not isinstance(t, dict):
+            continue
+        files = {str(f) for f in t.get("files", [])}
+        if str(t.get("title", "")).strip().lower() in titles or files & pending_files:
+            log.info("absorb: skipped duplicate task %s (%s)", t.get("id"), t.get("title"))
             continue
         tid = str(t.get("id") or f"x{len(ids) + 1}")
         while tid in ids:
@@ -173,6 +288,8 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         if m.role == "user":
             m.meta["handled"] = True
     if note := await asyncio.to_thread(_maybe_clone_base, orch, p, ws):
+        orch.say(p, note)
+    if note := await asyncio.to_thread(stage_user_files, orch, p, ws):
         orch.say(p, note)
 
     contracts: list[str] = []
@@ -244,40 +361,163 @@ async def run(orch: "Orchestrator", p: Project) -> None:
 
     # Integration: deterministic checks decide; the integrator agent only fixes what they report.
     ws.owners = {}
-    checks: list[dict[str, Any]] = []
-    fixes: list[str] = []
-    for it in range(1, orch.settings.integrate_iterations + 1):
-        orch.status(p, f"Verifying the build (pass {it}): install, compile, build, smoke test...")
-        checks = await verify(ws)
-        failed = [c for c in checks if not c["ok"]]
-        orch.bus.publish(p.id, "plan", checks=checks)
-        if not failed or it == orch.settings.integrate_iterations:
-            break
-        orch.status(p, f"Integrator agent fixing {len(failed)} failing check(s)...")
-        spec = AgentSpec(
-            name=f"integrator:{it}", role="coder", system=INTEGRATOR,
-            task=f"## Plan\n{json.dumps({k: plan.get(k) for k in ('summary', 'stack', 'run')})}\n\n"
-                 f"## Failing checks\n" + "\n\n".join(f"### {c['name']}\n$ {c['cmd']}\n{c['output'][-2500:]}" for c in failed)
-                 + f"\n\n## Interfaces\n" + "\n".join(contracts)[-4000:] + f"\n\n## Files\n{json.dumps(ws.tree())}",
-            tools=ws.tools("integrator"), max_steps=16,
-            result_hint='{"summary": "...", "fixed": [...]}')
-        [res] = await run_round(orch, p, Stage.DEVELOP, round_no + it, [spec])
-        fixes += [str(x) for x in res.get("fixed", [])]
+    checks, fixes, round_no = await integrate(orch, p, ws, contracts, round_no, label="")
+    # Design review: screenshots of the running app judged by the vision model; a UI agent fixes what it reports.
+    ui, round_no = await ui_review(orch, p, ws, contracts, checks, round_no)
+    if ui.get("rechecked"):
+        checks = ui.pop("rechecked")
     ok = all(c["ok"] for c in checks)
     result = {"status": "working" if ok else ("partial" if any(c["ok"] for c in checks) else "broken"),
               "checks": checks, "fixed": fixes,
               "remaining": [f"{c['name']}: {c['output'][-300:]}" for c in checks if not c["ok"]],
-              "summary": ", ".join(f"{c['name']} {'✓' if c['ok'] else '✗'}" for c in checks)}
+              "summary": ", ".join(f"{c['name']} {'✓' if c['ok'] else '✗'}" for c in checks),
+              "ui_review": ui}
     plan["integration"] = result
     orch.save(p)
     done = sum(1 for t in tasks if t.get("status") == "done")
+    ui_line = ""
+    if ui.get("rounds"):
+        last = ui["rounds"][-1]
+        ui_line = (f"\n\nDesign review: **{last['score']:.0f}/10** ({last['verdict']}) after {len(ui['rounds'])} "
+                   f"review{'s' if len(ui['rounds']) > 1 else ''}"
+                   + ("; scores " + " -> ".join(f"{r['score']:.0f}" for r in ui["rounds"]) if len(ui["rounds"]) > 1 else "")
+                   + f". {last.get('first_impression', '')}")
+    elif ui.get("skipped"):
+        ui_line = f"\n\nDesign review skipped: {ui['skipped']}"
     orch.say(
         p,
         f"**Build finished**: {done}/{len(tasks)} tasks done in {round_no} rounds. "
         f"Verification: **{result['status']}** ({result['summary']})."
-        + ("\n\nStill failing:\n" + "\n".join(f"- {r[:200]}" for r in result["remaining"]) if result["remaining"] else ""),
+        + ("\n\nStill failing:\n" + "\n".join(f"- {r[:200]}" for r in result["remaining"]) if result["remaining"] else "")
+        + ui_line,
         kind="build",
     )
+
+
+async def integrate(orch: "Orchestrator", p: Project, ws: Workspace, contracts: list[str], round_no: int,
+                    label: str, iterations: int | None = None) -> tuple[list[dict[str, Any]], list[str], int]:
+    """Verify; while checks fail, an integrator agent fixes them. Returns (checks, fixes, last round number)."""
+    plan = p.plan or {}
+    checks: list[dict[str, Any]] = []
+    fixes: list[str] = []
+    iterations = iterations or orch.settings.integrate_iterations
+    for it in range(1, iterations + 1):
+        orch.status(p, f"Verifying the build{label} (pass {it}): install, compile, build, smoke test, styles...")
+        checks = await verify(ws)
+        failed = [c for c in checks if not c["ok"]]
+        orch.bus.publish(p.id, "plan", checks=checks)
+        if not failed or it == iterations:
+            break
+        orch.status(p, f"Integrator agent fixing {len(failed)} failing check(s)...")
+        round_no += 1
+        spec = AgentSpec(
+            name=f"integrator{label.strip().replace(' ', '-')}:{it}", role="coder", system=INTEGRATOR,
+            task=f"## Plan\n{json.dumps({k: plan.get(k) for k in ('summary', 'stack', 'run', 'ui')})[:4000]}\n\n"
+                 f"## Failing checks\n" + "\n\n".join(f"### {c['name']}\n$ {c['cmd']}\n{c['output'][-2500:]}" for c in failed)
+                 + f"\n\n## Interfaces\n" + "\n".join(contracts)[-4000:] + f"\n\n## Files\n{json.dumps(ws.tree())}",
+            tools=ws.tools("integrator"), max_steps=16,
+            result_hint='{"summary": "...", "fixed": [...]}')
+        [res] = await run_round(orch, p, Stage.DEVELOP, round_no, [spec])
+        fixes += [str(x) for x in res.get("fixed", [])]
+    return checks, fixes, round_no
+
+
+async def ui_review(orch: "Orchestrator", p: Project, ws: Workspace, contracts: list[str],
+                    checks: list[dict[str, Any]], round_no: int) -> tuple[dict[str, Any], int]:
+    """Screenshot the running app, have the vision model review it, let a UI agent fix it; repeat while it fails."""
+    out: dict[str, Any] = {"rounds": []}
+    rounds = orch.settings.ui_review_rounds
+    if rounds <= 0:
+        return {"skipped": "turned off (ui_review_rounds = 0)"}, round_no
+    if not (ws.root / "frontend" / "package.json").exists():
+        return {"skipped": "no frontend"}, round_no
+    if not all(c["ok"] for c in checks):
+        return {"skipped": "the build checks are failing; fix those first"}, round_no
+    if not orch.llm.supports_vision("vision"):
+        return {"skipped": "no vision model configured"}, round_no
+    shots_dir = orch.store.dir(p.id) / "review"
+    for n in range(1, rounds + 2):  # review, fix, ..., final review
+        orch.status(p, f"Design review {n}: taking screenshots of the running app...")
+        try:
+            async with serve(ws) as url:
+                shots, console = await visual.screenshots(url, shots_dir, f"round{n}")
+        except Exception as e:  # never fail the build over the review itself
+            log.exception("screenshots failed")
+            out["skipped"] = f"could not take screenshots ({type(e).__name__}: {str(e)[:200]})"
+            break
+        orch.status(p, f"Design review {n}: the vision model is reviewing the screenshots...")
+        try:
+            rev = await visual.review(orch.llm, p.brief.model_dump() if p.brief else {}, (p.plan or {}).get("ui"), shots, console)
+        except Exception as e:
+            log.exception("design review failed")
+            out["skipped"] = f"review failed ({type(e).__name__}: {str(e)[:200]})"
+            break
+        rev["screenshots"] = [str(s.relative_to(orch.store.dir(p.id))) for s in shots]
+        out["rounds"].append(rev)
+        orch.bus.publish(p.id, "plan", ui_review=rev)
+        if rev["verdict"] == "pass" or n > rounds:
+            break
+        issues = "\n".join(f"- [{i.get('severity')}] {i.get('where')}: {i.get('problem')} -> fix: {i.get('fix')}"
+                           for i in rev["issues"])
+        orch.status(p, f"UI agent fixing {len(rev['issues'])} design issue(s) (score {rev['score']:.0f}/10)...")
+        round_no += 1
+        spec = AgentSpec(
+            name=f"ui-fixer:{n}", role="coder", system=UI_FIXER,
+            task=f"## Product\n{json.dumps(p.brief.model_dump() if p.brief else {})[:2500]}\n\n"
+                 f"## UI spec\n{json.dumps((p.plan or {}).get('ui'))[:2500]}\n\n"
+                 f"## Design review (score {rev['score']:.0f}/10)\nFirst impression: {rev.get('first_impression', '')}\n{issues}"
+                 + (f"\n\n## Browser console errors\n" + "\n".join(console[:10]) if console else "")
+                 + f"\n\n## Interfaces\n" + "\n".join(contracts)[-3000:] + f"\n\n## Files\n{json.dumps(ws.tree())}",
+            tools=ws.tools("ui-fixer"), max_steps=24,
+            result_hint='{"summary": "...", "fixed": [...]}')
+        [res] = await run_round(orch, p, Stage.DEVELOP, round_no, [spec])
+        rev["fixed"] = [str(x) for x in res.get("fixed", [])]
+        # The fix must not break the build: re-verify (and repair) before the next review.
+        checks, _, round_no = await integrate(orch, p, ws, contracts, round_no, label=" after UI fixes", iterations=2)
+        out["rechecked"] = checks
+        if not all(c["ok"] for c in checks):
+            out["skipped"] = "the build broke after UI fixes and could not be repaired"
+            break
+    return out, round_no
+
+
+class serve:
+    """Run the built app (uvicorn app.main:app) on a free port for the duration of a block."""
+
+    def __init__(self, ws: Workspace) -> None:
+        self.ws = ws
+        self.proc: asyncio.subprocess.Process | None = None
+
+    async def __aenter__(self) -> str:
+        root = self.ws.root
+        py = str(root / ".venv" / "bin" / "python") if (root / ".venv").exists() else "python3"
+        port = free_port(8790)
+        self.proc = await asyncio.create_subprocess_exec(
+            py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), cwd=root,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
+        url = f"http://127.0.0.1:{port}/"
+        import httpx
+
+        async with httpx.AsyncClient(timeout=2) as c:
+            for _ in range(40):
+                try:
+                    if (await c.get(url)).status_code < 500:
+                        return url
+                except httpx.HTTPError:
+                    pass
+                if self.proc.returncode is not None:
+                    break
+                await asyncio.sleep(0.5)
+        await self.__aexit__(None, None, None)
+        raise RuntimeError("the app did not start for the design review")
+
+    async def __aexit__(self, *exc: Any) -> None:
+        if self.proc and self.proc.returncode is None:
+            self.proc.terminate()
+            try:
+                await asyncio.wait_for(self.proc.wait(), 10)
+            except asyncio.TimeoutError:
+                self.proc.kill()
 
 
 async def verify(ws: Workspace) -> list[dict[str, Any]]:
@@ -308,4 +548,6 @@ async def verify(ws: Workspace) -> list[dict[str, Any]]:
         checks.append({"name": "backend present", "cmd": "test -f app/main.py", "ok": False, "output": "app/main.py is missing"})
     if (root / "frontend" / "package.json").exists():
         await check("frontend build", "cd frontend && npm install --no-audit --no-fund --loglevel=error && npm run build", 900)
+        if (styles := visual.unstyled_check(root / "frontend")) is not None:
+            checks.append(styles)
     return checks

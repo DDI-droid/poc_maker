@@ -48,6 +48,8 @@ export interface Question {
   blocking: boolean;
   blocks: string[];
   context: string;
+  kind?: "text" | "secret";
+  secret_name?: string | null;
   answer: string | null;
   asked_at: number;
   answered_at: number | null;
@@ -99,6 +101,15 @@ export interface Plan {
   [k: string]: unknown;
 }
 
+export interface SecretRequirement {
+  name: string;
+  service: string;
+  purpose: string;
+  status: "missing" | "provided" | "later";
+  question_id: string | null;
+  hint: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -116,6 +127,7 @@ export interface Project {
   plan: Plan | null;
   runs: AgentRun[];
   deployment: { url?: string; status?: string; mode?: string; [k: string]: unknown } | null;
+  secrets?: SecretRequirement[];
   error: string | null;
 }
 

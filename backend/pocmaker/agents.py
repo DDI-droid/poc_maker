@@ -16,6 +16,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+from .costs import set_scope
 from .domain import AgentRun, Project, Stage, now
 from .llm import LLMError, parse_json
 
@@ -124,6 +125,7 @@ async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: Agen
 
     for step in range(spec.max_steps):
         run.steps = step + 1
+        set_scope(step=step + 1)
         last = step == spec.max_steps - 1
         if last:
             messages.append({"role": "user", "content": f"Final step: call finish now with your best result. Shape: {spec.result_hint}"})
@@ -173,6 +175,8 @@ def launch(
         orch.publish_run(p, r)
 
     async def one(spec: AgentSpec, run: AgentRun) -> dict[str, Any]:
+        set_scope(project_id=p.id, project_name=p.name, stage=stage.value, round=round_no, agent=spec.name,
+                  run_id=run.id)
         async with sem:
             run.status, run.started_at = "running", now()
             orch.publish_run(p, run)

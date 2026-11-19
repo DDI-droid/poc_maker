@@ -26,17 +26,27 @@ reuse. Search with several different queries (short keyword queries work best), 
 and judge fit honestly. Prefer maintained, permissively licensed (MIT/Apache/BSD) work. Never invent results:
 report only what the tools returned."""
 
-FINDINGS_HINT = (
-    '{"findings": [{"name": "...", "url": "...", "source": "github|npm|pypi|dpa", '
-    '"kind": "app|template|component|library|model|dataset|api", "fit": "<why it fits / what is missing>", '
-    '"reuse": "adapt|component|reference", "score": 0.0}], "notes": "..."}'
-)
+def sources(orch: "Orchestrator") -> list[str]:
+    """Survey sources the agents have tools for (GitHub only when settings.github_enabled)."""
+    return ["dpa", *(["github"] if orch.settings.github_enabled else []), "npm", "pypi"]
+
+
+def findings_hint(srcs: list[str]) -> str:
+    return (
+        '{"findings": [{"name": "...", "url": "...", "source": "' + "|".join(srcs) + '", '
+        '"kind": "app|template|component|library|model|dataset|api", "fit": "<why it fits / what is missing>", '
+        '"reuse": "adapt|component|reference", "score": 0.0}], "notes": "..."}'
+    )
+
+
+GITHUB_OFF = ("\nGitHub search is turned off: do not plan GitHub angles or list GitHub as a source; use only "
+              "the sources listed.")
 
 PLAN_ROUND = """You are the orchestrator of POC Maker planning a survey round. Given the brief{gaps}, choose {n}
-research angles that together cover: internal DPA assets, existing open-source apps close to the whole idea,
-UI/frontend components for the interface, and backend libraries/models/data for the core features.
+research angles that together cover: internal DPA assets, {apps}UI/frontend components for the interface, and
+backend libraries/models/data for the core features.
 JSON: {{"angles": [{{"name": "<kebab-case agent name>", "focus": "<what to look for>", "queries": ["<3-5 short search queries>"],
-"sources": ["dpa"|"github"|"npm"|"pypi"]}}]}}"""
+"sources": [{sources}]}}]}}{note}"""
 
 REVIEW = """You are the orchestrator of POC Maker reviewing survey round {round}. Decide whether the findings are
 enough to plan the build (a base to adapt or a solid set of components for each core feature), or whether
@@ -63,12 +73,22 @@ JSON: {"strategy": "adapt|compose|scratch", "recommendation": "<2-3 sentences>",
 "risks": ["..."]}"""
 
 
+def _round_vars(orch: "Orchestrator") -> dict[str, str]:
+    gh = orch.settings.github_enabled
+    return {
+        "apps": "existing open-source apps close to the whole idea, " if gh else "",
+        "sources": "|".join(f'"{s}"' for s in sources(orch)),
+        "note": "" if gh else GITHUB_OFF,
+    }
+
+
 def _brief(p: Project) -> str:
     return json.dumps(p.brief.model_dump() if p.brief else {}, indent=1)
 
 
 def _specs(orch: "Orchestrator", p: Project, angles: list[dict[str, Any]]) -> list[AgentSpec]:
-    tools = research_tools(orch.connectors)
+    tools = research_tools(orch.connectors, github=orch.settings.github_enabled)
+    hint = findings_hint(sources(orch))
     specs = []
     for a in angles[:5]:
         name = str(a.get("name") or "research")[:40]
@@ -78,14 +98,14 @@ def _specs(orch: "Orchestrator", p: Project, angles: list[dict[str, Any]]) -> li
             "Find the best 3-6 candidates for this angle and call finish."
         )
         specs.append(AgentSpec(name=f"survey:{name}", role="researcher", system=RESEARCHER, task=task,
-                               tools=tools, max_steps=6, result_hint=FINDINGS_HINT))
+                               tools=tools, max_steps=6, result_hint=hint))
     return specs
 
 
 async def run(orch: "Orchestrator", p: Project) -> None:
     findings: list[dict[str, Any]] = []
     gaps = ""
-    angles = (await orch.llm.complete_json("orchestrator", PLAN_ROUND.format(gaps="", n=4), _brief(p))).get("angles", [])
+    angles = (await orch.llm.complete_json("orchestrator", PLAN_ROUND.format(gaps="", n=4, **_round_vars(orch)), _brief(p), purpose="survey:plan-angles")).get("angles", [])
     for rnd in range(1, MAX_ROUNDS + 1):
         if not angles:
             break
@@ -97,8 +117,10 @@ async def run(orch: "Orchestrator", p: Project) -> None:
             break
         orch.status(p, f"Reviewing round {rnd} findings...")
         review = await orch.llm.complete_json(
-            "orchestrator", REVIEW.format(round=rnd, left=MAX_ROUNDS - rnd),
+            "orchestrator", REVIEW.format(round=rnd, left=MAX_ROUNDS - rnd) + _round_vars(orch)["note"]
+            + f"\nAllowed angle sources: {sources(orch)}",
             f"## Brief\n{_brief(p)}\n\n## Findings so far\n{json.dumps(findings)[:12000]}",
+            purpose="survey:review-round",
         )
         if review.get("done", True):
             break
@@ -119,7 +141,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         orch.status(p, f"Security agents vetting {len(candidates)} candidates in parallel...")
         specs = [
             AgentSpec(name=f"security:{str(c.get('name'))[:30]}", role="security", system=SECURITY,
-                      task=f"Candidate: {json.dumps(c)}", tools=security_tools(), max_steps=4, result_hint=SECURITY_HINT)
+                      task=f"Candidate: {json.dumps(c)}", tools=security_tools(github=orch.settings.github_enabled), max_steps=4, result_hint=SECURITY_HINT)
             for c in candidates
         ]
         security = await run_round(orch, p, Stage.SURVEY, rnd + 1, specs)
@@ -129,6 +151,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         "orchestrator", SYNTH,
         f"## Brief\n{_brief(p)}\n\n## Findings\n{json.dumps(uniq[:25])[:14000]}\n\n## Security\n{json.dumps(security)[:5000]}"
         + (f"\n\n## Known gaps\n{gaps}" if gaps else ""),
+        purpose="survey:synthesis",
     )
     survey["findings"] = uniq[:25]
     survey["security"] = security

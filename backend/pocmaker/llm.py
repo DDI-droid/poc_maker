@@ -7,14 +7,19 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from . import costs
 from .config import ModelConfig, get_models
+
+log = logging.getLogger(__name__)
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
@@ -37,6 +42,7 @@ class ChatResult:
     tool_calls: list[ToolCall] = field(default_factory=list)
     raw_message: dict[str, Any] = field(default_factory=dict)
     truncated: bool = False  # hit max_tokens
+    call_id: str = ""  # ledger id (costs.py)
 
 
 def strip_think(text: str) -> str:
@@ -115,29 +121,67 @@ class LLM:
         json_mode: bool = False,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        purpose: str | None = None,
     ) -> ChatResult:
         rm = self.config.role(role)
+        budget = max_tokens or rm.max_tokens
+        if max_tokens and rm.token_param == "max_completion_tokens":
+            # Reasoning tokens count against this cap: never go below the role's budget.
+            budget = max(max_tokens, rm.max_tokens)
         body: dict[str, Any] = {
             "model": rm.model,
             "messages": messages,
-            "temperature": rm.temperature if temperature is None else temperature,
-            "max_tokens": max_tokens or rm.max_tokens,
+            rm.token_param: budget,
             "stream": False,
         }
-        if tools and rm.supports_tools:
+        if rm.temperature is not None:  # None: the model only takes its default
+            body["temperature"] = rm.temperature if temperature is None else temperature
+        with_tools = bool(tools and rm.supports_tools)
+        if with_tools:
             body["tools"] = tools
         if json_mode:
             body["response_format"] = {"type": "json_object"}
         body.update(rm.extra_body)
+        if with_tools:
+            body.update(rm.tool_extra_body)  # e.g. gpt-6-luna: function tools need reasoning_effort "none"
+
+        call_id = costs.new_call_id()
+        started = time.time()
+        request_meta = {
+            "purpose": purpose or ("agent-step" if with_tools else "json" if json_mode else "chat"),
+            "reasoning_effort": body.get("reasoning_effort"),
+            "tools": len(tools or []) if with_tools else 0,
+            "json_mode": json_mode,
+            "max_tokens": budget,
+            "messages": len(messages),
+        }
+        ledger = dict(call_id=call_id, role=role, provider=rm.provider, model=rm.model, request=request_meta,
+                      started=started, messages=messages)
         try:
             r = await self._client(rm.provider).post("/chat/completions", json=body)
         except httpx.HTTPError as e:
+            costs.record_call(**ledger, status="network_error", error=f"{type(e).__name__}: {e}")
             raise LLMError(f"{rm.provider}/{rm.model} unreachable: {e}") from e
+        request_id = r.headers.get("x-request-id")
         if r.status_code >= 400:
+            costs.record_call(**ledger, status="http_error", http_status=r.status_code, error=r.text,
+                              request_id=request_id)
             raise LLMError(f"{rm.provider}/{rm.model} HTTP {r.status_code}: {r.text[:300]}")
-        choice = r.json()["choices"][0]
-        msg = choice["message"]
+        data: Any = None
+        try:
+            data = r.json()
+            choice = data["choices"][0]
+            msg = choice["message"]
+        except Exception as e:  # still record it: a 200 with usage but no usable choice is billed
+            costs.record_call(**ledger, status="bad_response", http_status=r.status_code, error=r.text,
+                              request_id=request_id, response=data if isinstance(data, dict) else None)
+            raise LLMError(f"{rm.provider}/{rm.model} returned an unreadable response: {e}") from e
         truncated = choice.get("finish_reason") == "length"
+        entry = costs.record_call(**ledger, status="truncated" if truncated else "ok", http_status=r.status_code,
+                                  response=data, request_id=request_id)
+        tok = entry.get("tokens") or {}
+        log.info("llm %s %s %s/%s in=%s out=%s reasoning=%s cost=%s", call_id, role, rm.provider, rm.model,
+                 tok.get("prompt_tokens"), tok.get("output"), tok.get("reasoning"), entry.get("cost_usd"))
         calls = []
         for tc in msg.get("tool_calls") or []:
             fn = tc.get("function", {})
@@ -147,21 +191,27 @@ class LLM:
             except json.JSONDecodeError:
                 parsed = {"_raw": args}
             calls.append(ToolCall(id=tc.get("id") or fn.get("name", "call"), name=fn.get("name", ""), arguments=parsed))
-        return ChatResult(content=strip_think(msg.get("content") or ""), tool_calls=calls, raw_message=msg, truncated=truncated)
+        return ChatResult(content=strip_think(msg.get("content") or ""), tool_calls=calls, raw_message=msg,
+                          truncated=truncated, call_id=call_id)
 
-    async def complete_json(self, role: str, system: str, user: str | list[dict[str, Any]], retries: int = 2) -> Any:
+    async def complete_json(self, role: str, system: str, user: str | list[dict[str, Any]], retries: int = 2,
+                            purpose: str | None = None) -> Any:
         """Ask for a JSON object; re-prompt with the parse error if the model strays."""
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system + "\n\nReply with a single JSON object only. No prose, no code fences."},
             {"role": "user", "content": user},
         ]
         last_err: Exception | None = None
-        for _ in range(retries + 1):
-            res = await self.chat(role, messages, json_mode=True)
+        for attempt in range(retries + 1):
+            with costs.cost_scope(attempt=attempt + 1):
+                res = await self.chat(role, messages, json_mode=True, purpose=purpose)
             try:
                 return parse_json(res.content)
             except LLMError as e:
                 last_err = e
+                # The call was billed but its output was unusable: mark it so the audit shows wasted spend.
+                costs.annotate(res.call_id, "wasted: reply was not valid JSON" + (" (truncated)" if res.truncated else ""),
+                               purpose=purpose, attempt=attempt + 1, retried=attempt < retries)
                 if res.truncated:
                     # Don't echo a huge cut-off reply back; ask for a tighter one from scratch.
                     messages = messages[:2] + [{"role": "user", "content":

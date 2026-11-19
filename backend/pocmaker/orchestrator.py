@@ -13,9 +13,10 @@ import logging
 from typing import Awaitable, Callable
 
 from .config import get_settings
+from .costs import cost_scope, set_scope
 from .connectors import get_connectors
 from .domain import Attachment, Message, Project, Question, Stage, now
-from .ingest import ingest
+from .ingest import ingest, ingest_archive, is_archive
 from .llm import LLM
 from .store import EventBus, ProjectStore
 
@@ -51,6 +52,7 @@ class Orchestrator:
 
     def set_stage(self, p: Project, stage: Stage) -> None:
         p.stage = stage
+        set_scope(stage=stage.value)  # cost attribution for the rest of this pipeline step
         self.save(p)
         self.bus.publish(p.id, "stage", stage=stage.value)
 
@@ -115,12 +117,22 @@ class Orchestrator:
             lines.append(f"{m.role.upper()}: {m.content}" + (f"  [attached: {files}]" if files else ""))
         return "\n".join(lines)
 
-    def attachment_digests(self, p: Project, per_file: int = 4000) -> str:
+    def attachment_digests(self, p: Project, per_file: int = 4000, budget: int = 160_000) -> str:
+        """Digests of every shared file within a total character budget (~40K tokens).
+
+        Many files (e.g. a zip of documents) shrink each file's share instead of producing a huge, costly prompt;
+        archives come first as an index of their contents."""
         if not p.attachments:
             return "(no attachments)"
-        return "\n\n".join(
-            f"### {a.filename} ({a.kind})\n{a.digest[:per_file]}" for a in p.attachments
-        )
+        archives = [a for a in p.attachments if a.kind == "archive"]
+        files = [a for a in p.attachments if a.kind != "archive"]
+        parts = [f"### {a.filename} (archive)\n{a.digest[:8000]}" for a in archives]
+        remaining = max(budget - sum(len(x) for x in parts), 20_000)
+        share = max(600, min(per_file, remaining // max(len(files), 1)))
+        for a in files:
+            text = a.digest if len(a.digest) <= share else a.digest[:share] + f"\n...[{len(a.digest):,} chars; truncated]"
+            parts.append(f"### {a.filename} ({a.kind})\n{text}")
+        return "\n\n".join(parts)
 
     def _project(self, pid: str) -> Project:
         p = self.store.get(pid)
@@ -135,10 +147,17 @@ class Orchestrator:
         out = []
         for name, data, mime in files:
             self.status(p, f"Reading {name}...")
-            att = await ingest(self.llm, self.store.dir(pid), name, data, mime)
-            p.attachments.append(att)
-            out.append(att)
-            self.bus.publish(pid, "attachment", attachment=att.model_dump())
+            with cost_scope(project_id=pid, project_name=p.name, stage=p.stage.value, agent="ingest",
+                            purpose_detail=name):
+                if is_archive(name, mime):
+                    atts = await ingest_archive(self.llm, self.store.dir(pid), name, data,
+                                                progress=lambda line: self.status(p, line))
+                else:
+                    atts = [await ingest(self.llm, self.store.dir(pid), name, data, mime)]
+            for att in atts:
+                p.attachments.append(att)
+                out.append(att)
+                self.bus.publish(pid, "attachment", attachment=att.model_dump())
         self.save(p)
         return out
 
@@ -167,6 +186,7 @@ class Orchestrator:
         p = self._project(pid)
         p.busy = True
         self.save(p)
+        set_scope(project_id=pid, project_name=p.name, stage=p.stage.value)  # this task's cost attribution
         try:
             await step(p)
             # Messages that arrived while the step ran get their own pass (clarify answers, change requests).

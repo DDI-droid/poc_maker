@@ -5,7 +5,7 @@ import { Markdown } from "./Markdown";
 
 const KIND_ICON: Record<string, string> = {
   pdf: "📄", document: "📝", presentation: "📊", spreadsheet: "📈", image: "🖼️", video: "🎬",
-  audio: "🎧", code: "💻", text: "📃", other: "📎",
+  audio: "🎧", code: "💻", text: "📃", archive: "🗜️", other: "📎",
 };
 
 function AttachmentChip({ a, pid }: { a: Attachment; pid: string }) {

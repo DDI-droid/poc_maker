@@ -2,6 +2,39 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Project, Question } from "../types";
 
+export function SecretForm({ pid, name, onDone, allowLater = true, cta = "Save key" }: {
+  pid: string; name: string; onDone?: () => void; allowLater?: boolean; cta?: string;
+}) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+      setValue("");
+      onDone?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the key.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="secret-form">
+      <div className="qanswer">
+        <input type="password" autoComplete="off" spellCheck={false} value={value} placeholder={`Paste your ${name}…`}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && value.trim() && run(() => api.setSecret(pid, name, value.trim()))} />
+        <button disabled={busy || !value.trim()} onClick={() => run(() => api.setSecret(pid, name, value.trim()))}>{cta}</button>
+        {allowLater && <button className="ghost" disabled={busy} onClick={() => run(() => api.secretLater(pid, name))}>Later</button>}
+      </div>
+      {error && <div className="secret-error small">{error}</div>}
+    </div>
+  );
+}
+
 function QuestionCard({ q, pid }: { q: Question; pid: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -22,6 +55,7 @@ function QuestionCard({ q, pid }: { q: Question; pid: string }) {
       </div>
       <div className="qtext">{q.text}</div>
       {q.context && <div className="muted small">{q.context}</div>}
+      {q.kind === "secret" && q.secret_name ? <SecretForm pid={pid} name={q.secret_name} /> : <>
       {q.options.length > 0 && (
         <div className="chips">
           {q.options.map((o) => (
@@ -34,6 +68,7 @@ function QuestionCard({ q, pid }: { q: Question; pid: string }) {
           onKeyDown={(e) => e.key === "Enter" && submit(text)} />
         <button disabled={busy || !text.trim()} onClick={() => submit(text)}>Answer</button>
       </div>
+      </>}
     </div>
   );
 }

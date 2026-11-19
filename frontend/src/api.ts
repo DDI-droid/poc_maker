@@ -28,6 +28,17 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ answer }),
     }).then(j<Question>),
+  // Keys for the POC: the value goes only to the key store, never into answers or chat.
+  setSecret: (id: string, name: string, value: string) =>
+    fetch(`/api/projects/${id}/secrets/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ value }),
+    }).then(j<any>),
+  secretLater: (id: string, name: string) =>
+    fetch(`/api/projects/${id}/secrets/${encodeURIComponent(name)}/later`, { method: "POST" }).then(j<any>),
+  removeSecret: (id: string, name: string) =>
+    fetch(`/api/projects/${id}/secrets/${encodeURIComponent(name)}`, { method: "DELETE" }).then(j<any>),
   fileUrl: (id: string, path: string) => `/api/projects/${id}/files/${path}`,
   events: (id: string) => new EventSource(`/api/projects/${id}/events`),
 };

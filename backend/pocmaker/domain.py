@@ -37,7 +37,8 @@ class Attachment(BaseModel):
     id: str = Field(default_factory=lambda: new_id("att_"))
     filename: str
     mime: str
-    kind: Literal["text", "pdf", "document", "presentation", "spreadsheet", "image", "video", "audio", "code", "other"]
+    kind: Literal["text", "pdf", "document", "presentation", "spreadsheet", "image", "video", "audio", "code", "archive",
+                  "other"]
     size: int
     path: str  # relative to the project dir
     digest: str = ""  # extracted text / description the agents read
@@ -65,9 +66,22 @@ class Question(BaseModel):
     blocking: bool = True  # False: work that doesn't depend on it carries on
     blocks: list[str] = Field(default_factory=list)  # task ids waiting on the answer
     context: str = ""
+    kind: Literal["text", "secret"] = "text"  # secret: answered through the key endpoints, never in the answer text
+    secret_name: str | None = None
     answer: str | None = None
     asked_at: float = Field(default_factory=now)
     answered_at: float | None = None
+
+
+class SecretRequirement(BaseModel):
+    """A key the generated POC needs (e.g. its own OpenAI key). Only metadata: values live in the secret store."""
+
+    name: str  # env var the POC reads, e.g. LLM_API_KEY
+    service: str = ""  # e.g. OpenAI
+    purpose: str = ""
+    status: Literal["missing", "provided", "later"] = "missing"
+    question_id: str | None = None
+    hint: str = ""  # masked value, e.g. "sk-…a1b2" (never the value)
 
 
 class Brief(BaseModel):
@@ -140,6 +154,7 @@ class Project(BaseModel):
     plan: dict[str, Any] | None = None
     runs: list[AgentRun] = Field(default_factory=list)
     deployment: dict[str, Any] | None = None
+    secrets: list[SecretRequirement] = Field(default_factory=list)
     error: str | None = None
 
 

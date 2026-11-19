@@ -1,6 +1,23 @@
 # Model routing for POC Maker. Every provider must serve the OpenAI-compatible /v1/chat/completions API.
-# Keys are read from the environment variable named in api_key_env (put them in backend/.env, never here).
+# Keys are read from the environment variable named in api_key_env (put them in .env at the repo root or in
+# backend/.env, never here).
+#
+# Per-role options: provider, model, temperature (null = don't send; OpenAI reasoning models only take the
+# default), max_tokens, token_param (max_tokens | max_completion_tokens: OpenAI's newer models need the latter),
+# supports_tools, supports_vision, extra_body (provider-specific fields, e.g. reasoning_effort) and
+# tool_extra_body (applied on top of extra_body when a call sends tools).
+#
+# gpt-6-luna: reasoning_effort "high" for plain calls (clarify, survey planning/review/synthesis, plan fallback,
+# image descriptions). /v1/chat/completions rejects function tools with reasoning on, so every tool-calling agent
+# step (survey researchers, security, planner, coders, integrator, deploy fixer) runs with reasoning_effort "none".
+# Reasoning tokens count against max_tokens, so budgets are generous (model max output: 128K).
+#
+# To go back to a local model: set every role to `provider: ollama`, `model: qwen3.5:9b`,
+# `extra_body: {reasoning_effort: none}`, and drop token_param / temperature: null / tool_extra_body.
 providers:
+  openai:
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
   ollama:
     base_url: http://127.0.0.1:11434/v1
   # Sutradhar gateway (local API). Fill in base_url / key env once confirmed, then point roles at it.
@@ -10,36 +27,52 @@ providers:
 
 roles:
   orchestrator:
-    provider: ollama
-    model: qwen3.5:9b
-    extra_body: {reasoning_effort: none}
-    temperature: 0.3
-    max_tokens: 4096
+    provider: openai
+    model: gpt-6-luna
+    token_param: max_completion_tokens
+    temperature: null
+    extra_body: {reasoning_effort: high}
+    tool_extra_body: {reasoning_effort: none}
+    max_tokens: 32000
   planner:
-    provider: ollama
-    model: qwen3.5:9b
-    extra_body: {reasoning_effort: none}
-    temperature: 0.2
-    max_tokens: 16000
-  researcher:
-    provider: ollama
-    model: qwen3.5:9b
-    extra_body: {reasoning_effort: none}
-    temperature: 0.3
-  security:
-    provider: ollama
-    model: qwen3.5:9b
-    extra_body: {reasoning_effort: none}
-    temperature: 0.0
+    provider: openai
+    model: gpt-6-luna
+    token_param: max_completion_tokens
+    temperature: null
+    extra_body: {reasoning_effort: high}
+    tool_extra_body: {reasoning_effort: none}
+    max_tokens: 64000
   coder:
-    provider: ollama
-    model: qwen3.5:9b
-    extra_body: {reasoning_effort: none}
-    temperature: 0.2
+    provider: openai
+    model: gpt-6-luna
+    token_param: max_completion_tokens
+    temperature: null
+    extra_body: {reasoning_effort: high}
+    tool_extra_body: {reasoning_effort: none}
+    max_tokens: 32000
+  researcher:
+    provider: openai
+    model: gpt-6-luna
+    token_param: max_completion_tokens
+    temperature: null
+    extra_body: {reasoning_effort: high}
+    tool_extra_body: {reasoning_effort: none}
+    max_tokens: 16000
+  security:
+    provider: openai
+    model: gpt-6-luna
+    token_param: max_completion_tokens
+    temperature: null
+    extra_body: {reasoning_effort: high}
+    tool_extra_body: {reasoning_effort: none}
     max_tokens: 16000
   vision:
-    provider: ollama
-    model: qwen3.5:9b
-    extra_body: {reasoning_effort: none}
+    provider: openai
+    model: gpt-6-luna
+    token_param: max_completion_tokens
+    temperature: null
+    extra_body: {reasoning_effort: high}
+    tool_extra_body: {reasoning_effort: none}
     supports_vision: true
+    max_tokens: 16000
 default_role: orchestrator

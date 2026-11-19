@@ -38,7 +38,10 @@ class Workspace:
         base = self.resolve(rel)
         out: list[str] = []
         for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            # The user's shared files have their own index (data/uploads/INDEX.md); listing hundreds of them here
+            # would push the POC's own code out of the listing.
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS
+                                 and not (d == "uploads" and Path(dirpath).resolve() == (self.root / "data").resolve()))
             for f in sorted(filenames):
                 out.append(str((Path(dirpath) / f).relative_to(self.root)))
                 if len(out) >= limit:
