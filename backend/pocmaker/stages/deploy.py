@@ -7,20 +7,23 @@ to two attempts). Without Docker the POC runs as a local process (uv venv for Py
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
 import signal
 import socket
+import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Iterator
 
 import httpx
 
 from .. import secrets
 from ..agents import AgentSpec, run_round
 from ..domain import Project, Stage
+from ..sandbox import clean_env
 from ..workspace import Workspace
 
 if TYPE_CHECKING:
@@ -48,8 +51,11 @@ CMD {cmd}
 """
 
 
-async def sh(*args: str, cwd: Path | None = None, timeout: float = 900) -> tuple[int, str]:
-    proc = await asyncio.create_subprocess_exec(*args, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+async def sh(*args: str, cwd: Path | None = None, timeout: float = 900,
+             env: dict[str, str] | None = None) -> tuple[int, str]:
+    """Run a command. Pass env=clean_env() whenever it runs POC code or its install scripts."""
+    proc = await asyncio.create_subprocess_exec(*args, cwd=cwd, env=env, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.STDOUT)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
@@ -63,6 +69,21 @@ async def docker_available() -> bool:
         return False
     code, _ = await sh("docker", "info", timeout=20)
     return code == 0
+
+
+@contextlib.contextmanager
+def _env_file(env: dict[str, str]) -> Iterator[str]:
+    """A temporary 0600 file in docker's --env-file format, deleted afterwards."""
+    fd, path = tempfile.mkstemp(prefix="pocmaker-", suffix=".env")
+    try:
+        os.chmod(path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            for k, v in env.items():
+                f.write(f"{k}={str(v).replace(chr(10), '').replace(chr(13), '')}\n")
+        yield path
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
 
 
 def free_port(start: int) -> int:
@@ -130,10 +151,11 @@ async def deploy_docker(orch: "Orchestrator", p: Project, ws: Workspace, port: i
         code, logs = await sh("docker", "build", "-t", image, ".", cwd=ws.root, timeout=1800)
         if code == 0:
             await sh("docker", "rm", "-f", name, timeout=60)
-            env_args = [a for k, v in _app_env(p).items() for a in ("-e", f"{k}={v}")]
-            code, out = await sh("docker", "run", "-d", "--name", name, "--restart", "unless-stopped",
-                                 "--add-host=host.docker.internal:host-gateway", "-e", f"PORT={port}", *env_args,
-                                 "-p", f"127.0.0.1:{host_port}:{port}", image, timeout=120)  # this machine only
+            # Keys go through a 0600 env file, never `-e NAME=value` (argv is readable by every local user via ps).
+            with _env_file({"PORT": str(port), **_app_env(p)}) as env_file:
+                code, out = await sh("docker", "run", "-d", "--name", name, "--restart", "unless-stopped",
+                                     "--add-host=host.docker.internal:host-gateway", "--env-file", env_file,
+                                     "-p", f"127.0.0.1:{host_port}:{port}", image, timeout=120)  # this machine only
             if code == 0:
                 orch.status(p, "Waiting for the container to answer...")
                 url = f"http://127.0.0.1:{host_port}"
@@ -160,24 +182,26 @@ async def deploy_process(orch: "Orchestrator", p: Project, ws: Workspace, port: 
     root = ws.root
     if (root / "frontend" / "package.json").exists():
         orch.status(p, "Building the frontend...")
-        await sh("bash", "-lc", "cd frontend && npm install && npm run build", cwd=root, timeout=900)
+        # Non-login shell with a clean env: install scripts of agent-chosen packages must not see POC Maker's keys
+        # (a login shell would re-read ~/.profile, where keys are often exported).
+        await sh("bash", "-c", "cd frontend && npm install && npm run build", cwd=root, timeout=900, env=clean_env())
     if (root / "requirements.txt").exists():
         orch.status(p, "Installing Python dependencies...")
-        await sh("bash", "-lc", "uv venv -q --allow-existing .venv && uv pip install -q --python .venv/bin/python -r requirements.txt",
-                 cwd=root, timeout=900)
+        await sh("bash", "-c", "uv venv -q --allow-existing .venv && uv pip install -q --python .venv/bin/python -r requirements.txt",
+                 cwd=root, timeout=900, env=clean_env())
     py = root / ".venv" / "bin" / "python"
     start = f"{py if py.exists() else 'python3'} -m uvicorn {asgi_target(root)} --host 127.0.0.1 --port {host_port}"
-    # A clean env: POC Maker's own keys (OPENAI_API_KEY etc. from its .env) must not leak into the POC.
-    base = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "SHELL")}
-    env = {**base, "PORT": str(host_port), **_app_env(p)}
-    log = open(root / ".pocmaker-run.log", "w")
+    # A clean env: POC Maker's own keys (OPENAI_API_KEY etc. from its .env) must not leak into the POC; proxies and
+    # CA bundles are kept so the POC can still reach its APIs.
+    env = clean_env({"PORT": str(host_port), **_app_env(p)})
+    log = open(root / ".pocmaker-run.log", "w", encoding="utf-8")
     proc = await asyncio.create_subprocess_shell(start, cwd=root, env=env,
                                                  stdout=log, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
     _procs[p.id] = proc
     url = f"http://127.0.0.1:{host_port}"
     if await healthy(url, wait_s=60):
         return {"mode": "process", "status": "running", "url": url, "pid": proc.pid, "port": host_port}
-    return {"mode": "process", "status": "failed", "logs": (root / ".pocmaker-run.log").read_text()[-3000:]}
+    return {"mode": "process", "status": "failed", "logs": (root / ".pocmaker-run.log").read_text(encoding="utf-8")[-3000:]}
 
 
 async def run(orch: "Orchestrator", p: Project) -> None:
@@ -185,9 +209,9 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     plan = p.plan or {}
     port = int((plan.get("run") or {}).get("port") or 8000)
     if not (ws.root / "Dockerfile").exists():
-        (ws.root / "Dockerfile").write_text(DEFAULT_DOCKERFILE.format(port=port, cmd=_start_cmd(ws.root)))
+        (ws.root / "Dockerfile").write_text(DEFAULT_DOCKERFILE.format(port=port, cmd=_start_cmd(ws.root)), encoding="utf-8")
     if not (ws.root / ".dockerignore").exists():
-        (ws.root / ".dockerignore").write_text(".venv\nnode_modules\nfrontend/node_modules\n.git\n__pycache__\n*.log\n")
+        (ws.root / ".dockerignore").write_text(".venv\nnode_modules\nfrontend/node_modules\n.git\n__pycache__\n*.log\n", encoding="utf-8")
     # Keys the code reads that the plan didn't list: ask the user for them too (non-blocking).
     secrets.register(orch, p, sorted(secrets.scan_workspace(ws.root)), asked_by="deploy")
     host_port = (p.deployment or {}).get("port") or free_port(orch.settings.deploy_port_start)

@@ -23,7 +23,7 @@ class ProjectStore:
     def _load_all(self) -> None:
         for f in self.root.glob("*/project.json"):
             try:
-                p = Project.model_validate_json(f.read_text())
+                p = Project.model_validate_json(f.read_text(encoding="utf-8"))
             except Exception:  # a corrupt file must not take the service down
                 continue
             p.busy = False  # nothing survives a restart mid-step
@@ -62,7 +62,7 @@ class ProjectStore:
         p.updated_at = now()
         d = self.dir(p.id)
         tmp = d / "project.json.tmp"
-        tmp.write_text(p.model_dump_json(indent=2))
+        tmp.write_text(p.model_dump_json(indent=2), encoding="utf-8")
         os.replace(tmp, d / "project.json")
 
 

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents import S, Tool, obj
+from .sandbox import clean_env
 
 SKIP_DIRS = {"node_modules", ".git", ".venv", "__pycache__", "dist", "build", ".next"}
 MAX_READ = 20_000
@@ -43,7 +44,7 @@ class Workspace:
             dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS
                                  and not (d == "uploads" and Path(dirpath).resolve() == (self.root / "data").resolve()))
             for f in sorted(filenames):
-                out.append(str((Path(dirpath) / f).relative_to(self.root)))
+                out.append((Path(dirpath) / f).relative_to(self.root).as_posix())
                 if len(out) >= limit:
                     return out + ["...(truncated)"]
         return out
@@ -52,11 +53,11 @@ class Workspace:
         p = self.resolve(rel)
         if not p.is_file():
             return f"error: no such file {rel}"
-        text = p.read_text(errors="replace")
+        text = p.read_text(errors="replace", encoding="utf-8")
         return text if len(text) <= MAX_READ else text[:MAX_READ] + f"\n...[truncated at {MAX_READ} chars]"
 
     def can_write(self, rel: str, task_id: str) -> str | None:
-        key = str(self.resolve(rel).relative_to(self.root))
+        key = self.resolve(rel).relative_to(self.root).as_posix()
         owner = self.owners.get(key)
         if owner and owner != task_id:
             return f"error: {key} is owned by task {owner}; ask the orchestrator via your finish notes instead"
@@ -67,7 +68,7 @@ class Workspace:
             return err
         p = self.resolve(rel)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content)
+        p.write_text(content, encoding="utf-8")
         return f"wrote {p.relative_to(self.root)} ({len(content)} chars)"
 
     def edit(self, rel: str, old: str, new: str, task_id: str) -> str:
@@ -76,19 +77,20 @@ class Workspace:
         p = self.resolve(rel)
         if not p.is_file():
             return f"error: no such file {rel}"
-        text = p.read_text()
+        text = p.read_text(encoding="utf-8")
         n = text.count(old)
         if n != 1:
             return f"error: old text found {n} times; it must match exactly once"
-        p.write_text(text.replace(old, new))
+        p.write_text(text.replace(old, new), encoding="utf-8")
         return f"edited {rel}"
 
     async def run(self, cmd: str, timeout: float = 180) -> str:
         if BLOCKED_CMD.search(cmd):
             return "error: command blocked by the workspace policy"
+        # Never os.environ: it holds POC Maker's own provider keys (loaded from .env).
         proc = await asyncio.create_subprocess_shell(
             cmd, cwd=self.root, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            env={**os.environ, "CI": "1", "npm_config_yes": "true"},
+            env=clean_env({"CI": "1", "npm_config_yes": "true"}),
         )
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)

@@ -32,6 +32,8 @@ class Orchestrator:
         self._waiters: dict[str, asyncio.Future[str]] = {}  # question id -> future
         self._locks: dict[str, asyncio.Lock] = {}
         self._pending: set[str] = set()  # projects with user messages that arrived mid-step
+        # Other steps requested while one was running (e.g. a redeploy after a key was saved); run in order after it.
+        self._queued: dict[str, list[Callable[[Project], Awaitable[None]]]] = {}
         # One global cap on concurrently running agents (a local model serves them one by one anyway).
         self.agent_semaphore = asyncio.Semaphore(self.settings.max_parallel_agents)
 
@@ -127,11 +129,26 @@ class Orchestrator:
         archives = [a for a in p.attachments if a.kind == "archive"]
         files = [a for a in p.attachments if a.kind != "archive"]
         parts = [f"### {a.filename} (archive)\n{a.digest[:8000]}" for a in archives]
-        remaining = max(budget - sum(len(x) for x in parts), 20_000)
-        share = max(600, min(per_file, remaining // max(len(files), 1)))
-        for a in files:
+        used = sum(len(x) for x in parts)
+        remaining = max(budget - used, 20_000)
+        budget = used + remaining
+        # Each file's share of the budget, but at least a readable excerpt; files that no longer fit are listed by
+        # name only, so the total stays within the budget however many files there are.
+        share = max(300, min(per_file, remaining // max(len(files), 1)))
+        rest: list[Attachment] = []
+        for i, a in enumerate(files):
             text = a.digest if len(a.digest) <= share else a.digest[:share] + f"\n...[{len(a.digest):,} chars; truncated]"
-            parts.append(f"### {a.filename} ({a.kind})\n{text}")
+            part = f"### {a.filename} ({a.kind})\n{text}"
+            if used + len(part) > budget:
+                rest = files[i:]
+                break
+            parts.append(part)
+            used += len(part) + 2
+        if rest:
+            names = "\n".join(f"- {a.filename} ({a.kind}, {a.size:,} bytes)" for a in rest)
+            room = max(budget - used, 2000)
+            parts.append(f"### {len(rest)} more files (names only; over the prompt budget)\n"
+                         + (names if len(names) <= room else names[:room] + "\n...[list truncated]"))
         return "\n\n".join(parts)
 
     def _project(self, pid: str) -> Project:
@@ -175,10 +192,19 @@ class Orchestrator:
         return m
 
     def run(self, pid: str, step: Callable[[Project], Awaitable[None]]) -> None:
-        """Start a pipeline step unless one is already running (a running step reads new messages itself)."""
+        """Start a pipeline step, or queue it behind the one already running.
+
+        A queued message step collapses into one pass (that pass reads every new message); any other step (e.g. a
+        restart with new keys) is kept and runs after the current one, once per kind of step."""
         task = self._tasks.get(pid)
         if task and not task.done():
-            self._pending.add(pid)
+            if step == self._route_message:
+                self._pending.add(pid)
+            else:
+                queue = self._queued.setdefault(pid, [])
+                key = getattr(step, "__qualname__", None)
+                if key is None or all(getattr(s, "__qualname__", None) != key for s in queue):
+                    queue.append(step)
             return
         self._tasks[pid] = asyncio.create_task(self._guard(pid, step))
 
@@ -189,10 +215,14 @@ class Orchestrator:
         set_scope(project_id=pid, project_name=p.name, stage=p.stage.value)  # this task's cost attribution
         try:
             await step(p)
-            # Messages that arrived while the step ran get their own pass (clarify answers, change requests).
-            while pid in self._pending:
-                self._pending.discard(pid)
-                await self._route_message(p)
+            # Messages that arrived while the step ran get their own pass (clarify answers, change requests), and
+            # steps queued meanwhile run in order.
+            while pid in self._pending or self._queued.get(pid):
+                if pid in self._pending:
+                    self._pending.discard(pid)
+                    await self._route_message(p)
+                else:
+                    await self._queued[pid].pop(0)(p)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # surface every failure in the UI instead of dying silently

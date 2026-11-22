@@ -36,7 +36,7 @@ def store_path(pid: str) -> Path:
 def load(pid: str) -> dict[str, str]:
     f = store_path(pid)
     try:
-        return json.loads(f.read_text()) if f.exists() else {}
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
     except (OSError, json.JSONDecodeError):
         return {}
 
@@ -46,7 +46,7 @@ def _write(pid: str, values: dict[str, str]) -> None:
     f.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(f.parent, 0o700)
     tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(values))
+    tmp.write_text(json.dumps(values), encoding="utf-8")
     os.chmod(tmp, 0o600)
     tmp.replace(f)
 
@@ -65,7 +65,7 @@ def scan_workspace(root: Path) -> set[str]:
     found: set[str] = set()
     for f in [*root.glob("app/**/*.py"), *root.glob("*.py")]:
         try:
-            found |= {n for n in ENV_READ.findall(f.read_text(errors="replace")) if is_secret_name(n)}
+            found |= {n for n in ENV_READ.findall(f.read_text(errors="replace", encoding="utf-8")) if is_secret_name(n)}
         except OSError:
             continue
     return found

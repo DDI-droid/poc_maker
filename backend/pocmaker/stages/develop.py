@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from .. import visual
 from ..agents import AgentSpec, launch, run_round
 from ..domain import AgentRun, Project, Stage
+from ..sandbox import clean_env
 from ..workspace import Workspace
 from .deploy import free_port
 
@@ -103,9 +104,12 @@ reported follow-up needs. Turn them into new build tasks (or none if nothing nee
 coding agent's job and must list the files it owns.
 Never re-create a task that already exists in the plan: a task with status todo/running/waiting will still run and
 already covers its files, so a need aimed at those files needs no new task. Only create a task for work that no
-existing task covers, or a follow-up edit to files of a task that is already done. Most rounds need no new task.
+existing task covers, or a follow-up edit to files of a task that is already done. Most agent needs need no new task.
+Every user change request that asks for something new needs a task (source "user"), even if it edits files of an
+existing task; give it a title that says what changes (e.g. "Dashboard: switch the chart to bars").
 JSON: {"reply": "<one short sentence to the user, or empty>", "tasks": [{"id": "x1", "title": "...",
-"area": "frontend|backend|data|ai|infra|docs", "description": "...", "files": ["..."], "depends_on": []}]}"""
+"source": "user|agent", "area": "frontend|backend|data|ai|infra|docs", "description": "...", "files": ["..."],
+"depends_on": []}]}"""
 
 
 def _task_prompt(p: Project, task: dict[str, Any], ws: Workspace, contracts: list[str]) -> str:
@@ -144,8 +148,11 @@ def ws_text_path(att) -> str | None:
 
 
 def files_index(p: Project, limit: int = 80) -> str:
-    """Compact list of the user's files for planner/coder prompts ('' when there are none)."""
-    files = [a for a in p.attachments if a.kind != "archive"]
+    """Compact list of the user's files for planner/coder prompts ('' when there are none).
+
+    Files that could not be copied into the workspace (meta staged=False) are left out: agents must not be told to
+    load a path that does not exist."""
+    files = [a for a in p.attachments if a.kind != "archive" and a.meta.get("staged") is not False]
     if not files:
         return ""
     lines = []
@@ -160,35 +167,54 @@ def files_index(p: Project, limit: int = 80) -> str:
 
 
 def stage_user_files(orch: "Orchestrator", p: Project, ws: Workspace) -> str | None:
-    """Copy the user's files (and their extracted text) into the workspace's data/uploads/ once."""
+    """Copy the user's files (and their extracted text) into the workspace's data/uploads/.
+
+    Runs before every build, so files shared after the first build (e.g. with a live change request) reach the
+    workspace too. Each attachment records meta["staged"] (True, or False when it could not be copied)."""
     import shutil
 
     files = [a for a in p.attachments if a.kind != "archive"]
-    if not files or (ws.root / "data" / "uploads" / "INDEX.md").exists():
+    if not files:
         return None
     src_root = orch.store.dir(p.id)
-    copied = skipped = total = 0
+    total = sum(a.size for a in files if a.meta.get("staged"))
+    copied = skipped = 0
+    copied_bytes = 0
     for a in files:
+        dst = ws.root / ws_path(a)
+        if a.meta.get("staged") and dst.is_file():
+            continue
         src = src_root / a.path
         if not src.is_file() or total + a.size > MAX_STAGED_BYTES:
-            skipped += 1
+            if a.meta.get("staged") is not False:
+                skipped += 1
+            a.meta["staged"] = False
             continue
-        dst = ws.root / ws_path(a)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
+        a.meta["staged"] = True
         total += a.size
+        copied_bytes += a.size
         copied += 1
         if (tp := a.meta.get("text_path")) and (src_root / tp).is_file():
             tdst = ws.root / ws_text_path(a)
             tdst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_root / tp, tdst)
+    index_file = ws.root / "data" / "uploads" / "INDEX.md"
+    if not copied and not skipped and index_file.exists():
+        return None
+    staged = [a for a in files if a.meta.get("staged")]
     index = ["# User files", "", "| file | kind | bytes | extracted text | summary |", "|---|---|---|---|---|"]
-    for a in files:
+    for a in staged:
         gist = " ".join(a.digest.split())[:200].replace("|", "/")
         index.append(f"| {ws_path(a)} | {a.kind} | {a.size} | {ws_text_path(a) or '-'} | {gist} |")
-    (ws.root / "data" / "uploads").mkdir(parents=True, exist_ok=True)
-    (ws.root / "data" / "uploads" / "INDEX.md").write_text("\n".join(index) + "\n")
-    return (f"Copied {copied} of your files ({total / 1e6:.1f} MB) into the POC's data/uploads/ so it can use them"
+    if not_copied := [a for a in files if a.meta.get("staged") is False]:
+        index += ["", "Not copied (size limit or missing): " + ", ".join(a.filename for a in not_copied)]
+    index_file.parent.mkdir(parents=True, exist_ok=True)
+    index_file.write_text("\n".join(index) + "\n", encoding="utf-8")
+    if not copied and not skipped:
+        return None
+    return (f"Copied {copied} of your files ({copied_bytes / 1e6:.1f} MB) into the POC's data/uploads/ so it can use them"
             + (f"; {skipped} skipped (size limit)." if skipped else "."))
 
 
@@ -243,32 +269,57 @@ async def _absorb(orch: "Orchestrator", p: Project, user_msgs: list[str], needs:
     if out.get("reply") and user_msgs:
         orch.say(p, out["reply"], kind="build-update")
     ids = {t["id"] for t in plan.get("tasks", [])}
-    # Files still owned by unfinished tasks: a new task touching them would duplicate work and fight over ownership.
-    pending_files = {f for t in plan.get("tasks", []) if t.get("status") not in FINISHED for f in t.get("files", [])}
-    titles = {str(t.get("title", "")).strip().lower() for t in plan.get("tasks", [])}
-    added = 0
-    for t in out.get("tasks", [])[: max(0, MAX_EXTRA_TASKS - extra)]:
-        if not isinstance(t, dict):
-            continue
-        files = {str(f) for f in t.get("files", [])}
-        if str(t.get("title", "")).strip().lower() in titles or files & pending_files:
+    unfinished = [t for t in plan.get("tasks", []) if t.get("status") not in FINISHED]
+    # Files still owned by unfinished tasks -> those tasks.
+    pending_owner: dict[str, list[str]] = {}
+    for t in unfinished:
+        for f in t.get("files", []):
+            pending_owner.setdefault(f, []).append(t["id"])
+    titles = {str(t.get("title", "")).strip().lower() for t in unfinished}
+    proposed = [t for t in out.get("tasks", []) if isinstance(t, dict)]
+    room = max(0, MAX_EXTRA_TASKS - extra)
+    added = dropped_user = 0
+    for t in proposed:
+        files = [str(f) for f in t.get("files", [])]
+        source = str(t.get("source") or ("user" if user_msgs and not needs else "agent")).lower()
+        overlap = sorted({o for f in files for o in pending_owner.get(f, [])})
+        if source != "user" and (str(t.get("title", "")).strip().lower() in titles or overlap):
+            # An agent need that an unfinished task already covers: re-creating it duplicated work (about a quarter
+            # of develop spend) and caused file-ownership fights.
             log.info("absorb: skipped duplicate task %s (%s)", t.get("id"), t.get("title"))
+            continue
+        if added >= room:
+            dropped_user += source == "user"
             continue
         tid = str(t.get("id") or f"x{len(ids) + 1}")
         while tid in ids:
             tid += "x"
         ids.add(tid)
+        # A user's change to files an unfinished task still owns runs after that task instead of being dropped.
+        deps = [d for d in t.get("depends_on", []) if d in ids and d != tid] + [o for o in overlap if o not in t.get("depends_on", [])]
         plan.setdefault("tasks", []).append({
-            "id": tid, "title": t.get("title", tid), "area": t.get("area", "backend"),
-            "description": t.get("description", ""), "files": [str(f) for f in t.get("files", [])],
-            "depends_on": [d for d in t.get("depends_on", []) if d in ids], "status": "todo",
+            "id": tid, "title": t.get("title", tid), "area": t.get("area", "backend"), "source": source,
+            "description": t.get("description", ""), "files": files, "depends_on": deps, "status": "todo",
             "wave": max((x.get("wave", 0) for x in plan["tasks"]), default=0) + 1,
         })
         added += 1
+    if dropped_user:
+        orch.say(p, f"This build already has its maximum of {MAX_EXTRA_TASKS} extra tasks, so {dropped_user} of your "
+                    "changes did not make it in. Send them again once the build finishes.", kind="build-update")
     if added:
         orch.save(p)
         orch.bus.publish(p.id, "plan", added=added)
     return added
+
+
+def round_owners(tasks: list[dict[str, Any]], status: dict[str, str], active: set[str]) -> dict[str, str]:
+    """File -> owning task for a build round. Every file belongs to the unfinished task that lists it; a file listed
+    by two (a follow-up queued behind the original) belongs to the one running now, then to the earlier one."""
+    owners: dict[str, str] = {}
+    for t in sorted((t for t in tasks if status.get(t["id"]) != "done"), key=lambda t: t["id"] not in active):
+        for f in t.get("files", []):
+            owners.setdefault(f, t["id"])
+    return owners
 
 
 def unhandled_user_messages(p: Project) -> list[str]:
@@ -312,8 +363,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
             await asyncio.wait([t for _, t in carried.values()], return_when=asyncio.FIRST_COMPLETED)
         else:
             round_no += 1
-            # Ownership for this round: every file belongs to the task that lists it.
-            ws.owners = {f: t["id"] for t in tasks for f in t.get("files", []) if status.get(t["id"]) != "done"}
+            ws.owners = round_owners(tasks, status, {t["id"] for t in ready} | set(carried))
             specs = [
                 AgentSpec(name=f"dev:{t['id']}:{str(t.get('title', ''))[:28]}", role="coder", system=CODER,
                           task=_task_prompt(p, t, ws, contracts), tools=ws.tools(t["id"]), max_steps=14,
@@ -452,7 +502,7 @@ async def ui_review(orch: "Orchestrator", p: Project, ws: Workspace, contracts: 
             log.exception("design review failed")
             out["skipped"] = f"review failed ({type(e).__name__}: {str(e)[:200]})"
             break
-        rev["screenshots"] = [str(s.relative_to(orch.store.dir(p.id))) for s in shots]
+        rev["screenshots"] = [s.relative_to(orch.store.dir(p.id)).as_posix() for s in shots]
         out["rounds"].append(rev)
         orch.bus.publish(p.id, "plan", ui_review=rev)
         if rev["verdict"] == "pass" or n > rounds:
@@ -494,7 +544,8 @@ class serve:
         port = free_port(8790)
         self.proc = await asyncio.create_subprocess_exec(
             py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), cwd=root,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
+            env=clean_env(), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True)
         url = f"http://127.0.0.1:{port}/"
         import httpx
 

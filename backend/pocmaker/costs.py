@@ -72,7 +72,7 @@ def cost_scope(**fields: Any) -> Iterator[None]:
 def load_pricing(path: Path = PRICING_FILE) -> dict[str, Any]:
     if not path.exists():
         return {}
-    return yaml.safe_load(path.read_text()) or {}
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
 def model_prices(model: str, pricing: dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -146,7 +146,7 @@ def record(entry: dict[str, Any]) -> None:
         path = ledger_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps(entry, default=str)
-        with _lock, path.open("a") as f:
+        with _lock, path.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
     except Exception:  # pragma: no cover - logged, never raised
         log.exception("could not write the LLM cost ledger")
@@ -192,14 +192,21 @@ def record_call(
         entry["error"] = error[:500]
     if usage:
         entry["billing"] = "billed"
-        entry["tokens"] = token_split(usage)
         entry["usage_raw"] = usage
-        prices = model_prices(model)
-        if prices:
-            entry.update(price_tokens(entry["tokens"], prices))
-        else:
+        # Pricing must never break a call the provider already served (and billed): a bad pricing.yaml or an
+        # unexpected usage shape is logged with cost_usd = null and repriced later.
+        try:
+            entry["tokens"] = token_split(usage)
+            prices = model_prices(model)
+            if prices:
+                entry.update(price_tokens(entry["tokens"], prices))
+            else:
+                entry["cost_usd"] = None
+                entry["cost_note"] = "prices not verified yet; reprice with scripts/cost_report.py"
+        except Exception as e:
+            log.exception("could not price LLM call %s", call_id)
             entry["cost_usd"] = None
-            entry["cost_note"] = "prices not verified yet; reprice with scripts/cost_report.py"
+            entry["cost_note"] = f"pricing failed ({type(e).__name__}: {e}); reprice with scripts/cost_report.py"
     elif status == "network_error":
         entry["billing"] = "unknown"
         entry["est_prompt_tokens"] = estimate_prompt_tokens(messages or [])

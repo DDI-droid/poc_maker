@@ -54,7 +54,8 @@ def test_key_is_stored_outside_the_project_and_never_returned(client):
     assert r.status_code == 200 and r.json()["status"] == "provided" and USER_KEY not in r.text
     store = tmp / "secrets" / f"{pid}.json"
     assert json.loads(store.read_text())["LLM_API_KEY"] == USER_KEY
-    assert stat.S_IMODE(os.stat(store).st_mode) == 0o600
+    if os.name == "posix":  # Windows has no POSIX modes; NTFS ACLs of the user profile apply there
+        assert stat.S_IMODE(os.stat(store).st_mode) == 0o600
     project_json = (tmp / "projects" / pid / "project.json").read_text()
     assert USER_KEY not in project_json  # not in questions, answers, messages or metadata
     assert USER_KEY not in c.get(f"/api/projects/{pid}").text

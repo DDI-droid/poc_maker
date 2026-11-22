@@ -66,25 +66,25 @@ def unstyled_classes(frontend: Path) -> dict[str, Any] | None:
     if not src.is_dir():
         return None
     pkg = frontend / "package.json"
-    if pkg.exists() and any(f in pkg.read_text() for f in UTILITY_FRAMEWORKS):
+    if pkg.exists() and any(f in pkg.read_text(encoding="utf-8") for f in UTILITY_FRAMEWORKS):
         return None
     defined: set[str] = set()
     for css in [*src.rglob("*.css"), *src.rglob("*.scss"), *frontend.glob("*.css")]:
         if "node_modules" in css.parts:
             continue
-        text = re.sub(r"/\*.*?\*/", "", css.read_text(errors="replace"), flags=re.S)
+        text = re.sub(r"/\*.*?\*/", "", css.read_text(errors="replace", encoding="utf-8"), flags=re.S)
         text = re.sub(r"url\([^)]*\)", "", text)  # skip file names inside url(...)
         defined |= set(CSS_CLASS.findall(text))
     used: dict[str, set[str]] = {}
     for f in [*src.rglob("*.tsx"), *src.rglob("*.jsx")]:
         if "node_modules" in f.parts:
             continue
-        for groups in CLASS_ATTR.findall(f.read_text(errors="replace")):
+        for groups in CLASS_ATTR.findall(f.read_text(errors="replace", encoding="utf-8")):
             for value in groups:
                 value = re.sub(r"\$\{[^}]*\}", " ", value)  # drop template expressions
                 for cls in value.split():
                     if re.fullmatch(r"-?[_a-zA-Z][\w-]*", cls):
-                        used.setdefault(cls, set()).add(str(f.relative_to(frontend)))
+                        used.setdefault(cls, set()).add(f.relative_to(frontend).as_posix())
     if not used:
         return None
     missing = {c: sorted(fs) for c, fs in used.items() if c not in defined}

@@ -97,8 +97,8 @@ async def render_plan_animation(project_dir: Path, plan: dict[str, Any], title: 
     work.mkdir(exist_ok=True)
     data = {"title": title, "summary": plan.get("summary", ""), "architecture": plan.get("architecture", []),
             "tasks": [{k: t.get(k) for k in ("id", "title", "area", "wave", "depends_on")} for t in plan["tasks"]]}
-    (work / "plan.json").write_text(json.dumps(data))
-    (work / "scene.py").write_text(SCENE)
+    (work / "plan.json").write_text(json.dumps(data), encoding="utf-8")
+    (work / "scene.py").write_text(SCENE, encoding="utf-8")
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "manim", "render", "-ql", "--format", "mp4", "--media_dir", str(work / "media"),
         "-o", "plan", str(work / "scene.py"), "PlanScene",
@@ -112,4 +112,4 @@ async def render_plan_animation(project_dir: Path, plan: dict[str, Any], title: 
         raise RuntimeError("manim finished without producing plan.mp4")
     final = project_dir / "plan.mp4"
     shutil.copy(mp4, final)
-    return str(final.relative_to(project_dir))
+    return final.relative_to(project_dir).as_posix()

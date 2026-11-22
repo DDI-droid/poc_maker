@@ -94,7 +94,7 @@ def _pptx(path: Path) -> str:
 def _sheet(path: Path) -> str:
     ext = path.suffix.lower()
     if ext in {".csv", ".tsv"}:
-        rows = list(csv.reader(io.StringIO(path.read_text(errors="replace")), delimiter="\t" if ext == ".tsv" else ","))
+        rows = list(csv.reader(io.StringIO(path.read_text(errors="replace", encoding="utf-8")), delimiter="\t" if ext == ".tsv" else ","))
         head = rows[:30]
         return f"{len(rows)} rows. First rows:\n" + "\n".join(" | ".join(r) for r in head)
     from openpyxl import load_workbook
@@ -178,7 +178,7 @@ async def ingest(llm: LLM, project_dir: Path, filename: str, data: bytes, mime: 
     mime = mime or mimetypes.guess_type(safe)[0] or "application/octet-stream"
     kind = classify(safe, mime)
     att = Attachment(filename=display_name or safe, mime=mime, kind=kind, size=len(data),
-                     path=str(dest.relative_to(project_dir)))
+                     path=dest.relative_to(project_dir).as_posix())
 
     try:
         if kind in {"text", "code"}:
@@ -194,7 +194,7 @@ async def ingest(llm: LLM, project_dir: Path, filename: str, data: bytes, mime: 
         elif kind == "image":
             thumb = _thumbnail(dest, uploads / f"{dest.stem}.thumb.jpg")
             if thumb:
-                att.preview = str(thumb.relative_to(project_dir))
+                att.preview = thumb.relative_to(project_dir).as_posix()
             try:
                 desc = await _describe_images(llm, [thumb or dest], VISION_PROMPT)
             except Exception as e:
@@ -206,7 +206,7 @@ async def ingest(llm: LLM, project_dir: Path, filename: str, data: bytes, mime: 
             frames, meta = _video_frames(dest, frames_dir)
             att.meta.update(meta)
             if frames:
-                att.preview = str(frames[0].relative_to(project_dir))
+                att.preview = frames[0].relative_to(project_dir).as_posix()
             try:
                 desc = await _describe_images(
                     llm, frames, "These are keyframes in order from a video the user shared to explain a POC. "
@@ -223,11 +223,13 @@ async def ingest(llm: LLM, project_dir: Path, filename: str, data: bytes, mime: 
         log.exception("ingest failed for %s", safe)
         att.digest = f"Could not extract {safe}: {e}"
         att.meta["error"] = str(e)[:300]
-    if kind in {"text", "code", "pdf", "document", "presentation", "spreadsheet"} and att.digest.strip():
+    # A failed extraction has no text: its error message must not be handed to agents as the document's content.
+    if (kind in {"text", "code", "pdf", "document", "presentation", "spreadsheet"} and att.digest.strip()
+            and not att.meta.get("error")):
         text_file = project_dir / "text" / dest.relative_to(uploads).with_suffix(dest.suffix + ".txt")
         text_file.parent.mkdir(parents=True, exist_ok=True)
-        text_file.write_text(att.digest)
-        att.meta["text_path"] = str(text_file.relative_to(project_dir))
+        text_file.write_text(att.digest, encoding="utf-8")
+        att.meta["text_path"] = text_file.relative_to(project_dir).as_posix()
         att.meta["text_chars"] = len(att.digest)
     att.digest = _clip(att.digest)
     return att
@@ -247,13 +249,16 @@ def is_archive(filename: str, mime: str | None) -> bool:
 
 
 async def ingest_archive(llm: LLM, project_dir: Path, filename: str, data: bytes, progress=None,
-                         _depth: int = 0) -> list[Attachment]:
+                         _depth: int = 0, _budget: dict[str, int] | None = None) -> list[Attachment]:
     """Unpack a .zip safely and ingest every document in it.
 
     Returns [archive attachment, *member attachments]. Members keep their folder path (as filename and under
     uploads/<archive>/...), carry meta["archive"] = archive id, and nested zips are unpacked one level deep.
-    Skips junk (__MACOSX, .DS_Store, Office lock files), encrypted members, path tricks and zip bombs."""
+    Skips junk (__MACOSX, .DS_Store, Office lock files), encrypted members, path tricks and zip bombs.
+    The file and byte limits cover the whole upload: nested zips draw from the same budget as their parent."""
     import zipfile
+
+    budget = _budget if _budget is not None else {"files": MAX_ARCHIVE_FILES, "bytes": MAX_ARCHIVE_BYTES}
 
     safe = Path(filename).name.replace(" ", "_") or "archive.zip"
     uploads = project_dir / "uploads"
@@ -265,7 +270,7 @@ async def ingest_archive(llm: LLM, project_dir: Path, filename: str, data: bytes
     zpath = uploads / f"{folder}.zip"
     zpath.write_bytes(data)
     archive = Attachment(filename=Path(filename).name or safe, mime="application/zip", kind="archive", size=len(data),
-                         path=str(zpath.relative_to(project_dir)))
+                         path=zpath.relative_to(project_dir).as_posix())
     members: list[Attachment] = []
     skipped: list[str] = []
     try:
@@ -276,7 +281,6 @@ async def ingest_archive(llm: LLM, project_dir: Path, filename: str, data: bytes
         return [archive]
 
     infos = [zi for zi in zf.infolist() if not zi.is_dir()]
-    total = 0
     readable = []
     for zi in infos:
         name = zi.filename.replace("\\", "/")
@@ -294,10 +298,11 @@ async def ingest_archive(llm: LLM, project_dir: Path, filename: str, data: bytes
                                                and zi.file_size / zi.compress_size > MAX_RATIO):
             skipped.append(f"{name} (too large: {zi.file_size} bytes)")
             continue
-        if len(readable) >= MAX_ARCHIVE_FILES or total + zi.file_size > MAX_ARCHIVE_BYTES:
+        if budget["files"] <= 0 or zi.file_size > budget["bytes"]:
             skipped.append(f"{name} (archive limit reached)")
             continue
-        total += zi.file_size
+        budget["files"] -= 1
+        budget["bytes"] -= zi.file_size
         readable.append((zi, "/".join(parts)))
 
     for n, (zi, inner) in enumerate(readable, 1):
@@ -310,7 +315,7 @@ async def ingest_archive(llm: LLM, project_dir: Path, filename: str, data: bytes
             continue
         sub = "/".join([folder, *inner.split("/")[:-1]])
         if is_archive(inner, None) and _depth < 1:
-            nested = await ingest_archive(llm, project_dir, Path(inner).name, blob, progress, _depth + 1)
+            nested = await ingest_archive(llm, project_dir, Path(inner).name, blob, progress, _depth + 1, budget)
             for a in nested:
                 a.meta.setdefault("archive", archive.id)
                 if a.kind != "archive":

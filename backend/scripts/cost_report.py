@@ -33,7 +33,7 @@ def load(path: Path, project: str | None, since: float | None) -> tuple[list[dic
     calls, notes = [], defaultdict(list)
     if not path.exists():
         return calls, notes
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         try:
             e = json.loads(line)
         except json.JSONDecodeError:
@@ -165,7 +165,7 @@ def main() -> None:
                   "cost_usd", "cost_input_uncached", "cost_cache_write", "cost_cached", "cost_output", "long_context",
                   "est_prompt_tokens", "unknown_exposure_usd", "wasted", "response_id", "request_id", "service_tier",
                   "error"]
-        with a.csv.open("w", newline="") as f:
+        with a.csv.open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=fields)
             w.writeheader()
             for c, cost, exposure, wasted in rows:

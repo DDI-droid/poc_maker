@@ -108,5 +108,5 @@ def get_settings() -> Settings:
 @lru_cache
 def get_models() -> ModelConfig:
     path = get_settings().models_file
-    raw = yaml.safe_load(path.read_text()) if path.exists() else DEFAULT_MODELS
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else DEFAULT_MODELS
     return ModelConfig.model_validate(raw)
