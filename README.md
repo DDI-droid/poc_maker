@@ -15,6 +15,8 @@ depends on them, everything else carries on.
 ## Run (macOS or WSL)
 
 Needs: uv, Node 20+, Docker (optional: without it the POC runs as a local process), an OpenAI-compatible model.
+Recommended on Linux/WSL: `sudo apt install bubblewrap` (sandbox for agent commands, see below) and
+`cd backend && uv run playwright install chromium` (design review and UI click-through tests need a browser).
 
 ```bash
 scripts/dev.sh        # backend on http://127.0.0.1:8900, serves the built UI
@@ -37,6 +39,26 @@ to submit that POC's own key now or later (notification + Deploy tab → Keys). 
 `data/secrets/<project>.json` (mode 600, git-ignored, outside the project folder), never in chat, answers or
 prompts, and are injected only into that POC's container. Deployed POCs listen on 127.0.0.1 only.
 
+## How a build is checked
+
+- **Contracts.** The plan fixes entities (exact field names), API routes and shapes, cross-module signatures and
+  which route each UI action calls. They are written to `CONTRACTS.md` in the POC workspace, read-only for coders,
+  and every coding agent works from them, so parallel agents don't guess each other's names.
+- **Build checks.** Dependencies install, Python compiles and imports, the app boots and answers, the frontend
+  builds, every CSS class is styled.
+- **Acceptance tests.** A tester agent writes `tests/acceptance/test_api.py` and `ui_flows.json` from the brief, the
+  acceptance criteria, the contracts and the user's files (not from the code). They run on a throwaway copy of the
+  workspace; UI flows are executed by POC Maker's own Playwright and fail on any 5xx. The integrator fixes the app
+  until they pass; it can't edit the tests (it can dispute one, and the tester re-checks it against the brief).
+- **Design review.** Screenshots scored by the vision model; a UI agent fixes what it reports.
+
+## Sandbox
+
+Agent shell commands, build checks, acceptance runs and process-mode POCs never see POC Maker's environment (its
+provider keys). On Linux/WSL with bubblewrap they also run in a filesystem sandbox: the system is read-only; home,
+this repo, `data/` (other projects, stored keys) and WSL's Windows user profiles are hidden; only the POC's workspace
+and a private package cache (`data/sandbox-cache`) are writable. `GET /api/health` shows the mode.
+
 ## Cost audit (internal, not in the UI)
 
 Every model call, including failed ones, is logged to `data/audit/llm_calls.jsonl` with project/stage/agent/step
@@ -51,10 +73,14 @@ cd backend && uv run python scripts/cost_report.py [--project <id>] [--calls] [-
 - `GITHUB_ENABLED=true`: GitHub search/repo tools in the survey (off by default; unfinished, unauthenticated search
   is rate-limited).
 - `UI_REVIEW_ROUNDS=2`: screenshot design review rounds after the build (0 turns it off).
+- `ACCEPTANCE_TESTS=true`: tester agent + acceptance tests in the build (false turns them off).
+- `SANDBOX=auto`: `auto` (bubblewrap when usable, else clean environment only), `bwrap` (refuse to run
+  agent commands without it) or `off`. `BWRAP_PATH` points at a bwrap binary that isn't on PATH.
 
 ## Layout
 
 - `backend/pocmaker/`: FastAPI app (`api.py`), orchestrator, stages (`stages/`), model client (`llm.py`),
-  multimodal ingestion (`ingest.py`), DPA connector interface + dummy (`connectors.py`)
+  multimodal ingestion (`ingest.py`), DPA connector interface + dummy (`connectors.py`), contracts and acceptance
+  tests (`acceptance.py`), process isolation (`sandbox.py`)
 - `frontend/`: React + Vite UI (chat, stage bar, notifications, brief / survey / plan / agents / deploy panels)
 - `data/`: per-project state, uploads and generated POC workspaces (git-ignored)

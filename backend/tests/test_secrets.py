@@ -114,3 +114,63 @@ def test_scan_finds_keys_the_plan_missed(tmp_path):
     (tmp_path / "app" / "pay.py").write_text(
         'import os\nK = os.getenv("STRIPE_SECRET_KEY")\nT = os.environ["SLACK_BOT_TOKEN"]\nP = os.environ.get("PORT", "8000")\n')
     assert secrets.scan_workspace(tmp_path) == {"STRIPE_SECRET_KEY", "SLACK_BOT_TOKEN"}
+
+
+def test_keys_saved_during_a_redeploy_all_reach_the_running_poc(tmp_path, monkeypatch):
+    """End to end through the API: the user saves key A (the live POC restarts) and, while that restart is still
+    deploying, key B. The POC must end up running with both, never with POC Maker's own key."""
+    import time
+    from types import SimpleNamespace as NS
+
+    monkeypatch.setenv("POCMAKER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OPENAI_API_KEY", MAKER_KEY)
+    config.get_settings.cache_clear()
+    started: list[dict] = []
+
+    async def fake_exec(*argv, env=None, **kw):
+        started.append(dict(env or {}))
+        return NS(pid=4242, returncode=0)
+
+    async def fake_shell(cmd, env=None, **kw):
+        return await fake_exec(cmd, env=env)
+
+    async def slow_healthy(url, wait_s=90):
+        await asyncio.sleep(0.4)  # a deploy takes a while: the second key arrives meanwhile
+        return True
+
+    async def no_docker():
+        return False
+
+    async def fake_sh(*a, **k):
+        return 0, ""
+
+    monkeypatch.setattr(deploy, "docker_available", no_docker)
+    monkeypatch.setattr(deploy, "healthy", slow_healthy)
+    monkeypatch.setattr(deploy, "sh", fake_sh)
+    monkeypatch.setattr(deploy.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(deploy.asyncio, "create_subprocess_shell", fake_shell)
+    from pocmaker import api
+
+    with TestClient(api.app) as c:
+        api.state["orch"].llm = FakeLLM()
+        pid = c.post("/api/projects", json={}).json()["id"]
+        p = api.state["store"].get(pid)
+        secrets.register(api.state["orch"], p, [
+            {"name": "LLM_API_KEY", "service": "OpenAI", "purpose": "summaries"},
+            {"name": "MAPS_API_KEY", "service": "Maps", "purpose": "map view"}], asked_by="planner")
+        p.deployment = {"mode": "process", "status": "running", "url": "http://127.0.0.1:9199", "port": 9199}
+        api.state["store"].save(p)
+        assert c.put(f"/api/projects/{pid}/secrets/LLM_API_KEY", json={"value": USER_KEY}).status_code == 200
+        time.sleep(0.1)  # restart 1 is now deploying
+        assert c.put(f"/api/projects/{pid}/secrets/MAPS_API_KEY", json={"value": "maps-user-key"}).status_code == 200
+        deadline = time.time() + 10
+        while len(started) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.6)
+        assert len(started) == 2  # the second save was queued behind the first restart, not dropped
+        last = started[-1]
+        assert last["LLM_API_KEY"] == USER_KEY and last["MAPS_API_KEY"] == "maps-user-key"
+        for env in started:
+            assert MAKER_KEY not in env.values() and "OPENAI_API_KEY" not in env
+        assert api.state["store"].get(pid).deployment["status"] == "running"
+    config.get_settings.cache_clear()

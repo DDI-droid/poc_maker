@@ -1,5 +1,7 @@
 # Handoff: `dev_lok` branch
 
+> Status update: review fixes and gaps 1-4 are addressed on `dev_lok-fixes`; see `HANDOFF-dev_lok-fixes.md`.
+
 What changed on this branch, what was verified, and what is left. Tests: `cd backend && uv run pytest` (27 pass).
 
 ## What changed
