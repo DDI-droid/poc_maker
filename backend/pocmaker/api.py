@@ -61,7 +61,9 @@ class Answer(BaseModel):
 @app.get("/api/health")
 async def health():
     llm: LLM = state["llm"]
-    return {"ok": True, "roles": llm.describe(), "providers": await llm.health()}
+    from . import sandbox
+
+    return {"ok": True, "roles": llm.describe(), "providers": await llm.health(), "sandbox": sandbox.describe()}
 
 
 @app.get("/api/projects")

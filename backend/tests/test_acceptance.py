@@ -113,6 +113,7 @@ def _poc(tmp_path: Path, total_field: str) -> Workspace:
     (ws.root / "data/db.json").write_text("[]", encoding="utf-8")
     (ws.root / "tests/acceptance").mkdir(parents=True)
     (ws.root / acceptance.API_TESTS).write_text(API_TEST, encoding="utf-8")
+    ws.ro_binds = [Path(sys.executable).parent.parent]  # POC Maker's venv stands in for the POC's (sandbox: read-only)
     return ws
 
 

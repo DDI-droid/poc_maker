@@ -305,7 +305,9 @@ async def api_check(ws: Workspace) -> dict[str, Any] | None:
     copy = await asyncio.to_thread(scratch_copy, ws.root)
     try:
         cmd = f"{pyq} -m pytest -q --tb=short -rf --no-header -p no:cacheprovider {API_TESTS}"
-        out = await Workspace(copy).run(cmd, timeout=600)
+        runner = Workspace(copy)
+        runner.ro_binds = [py.parent.parent]  # the real workspace's .venv (read-only inside the sandbox)
+        out = await runner.run(cmd, timeout=600)
     finally:
         shutil.rmtree(copy.parent, ignore_errors=True)
     ok = out.startswith("exit 0")

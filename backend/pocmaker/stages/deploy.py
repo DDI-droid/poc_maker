@@ -23,6 +23,7 @@ import httpx
 from .. import acceptance, secrets
 from ..agents import AgentSpec, run_round
 from ..domain import Project, Stage
+from .. import sandbox
 from ..sandbox import clean_env
 from ..workspace import Workspace
 
@@ -184,10 +185,10 @@ async def deploy_process(orch: "Orchestrator", p: Project, ws: Workspace, port: 
         orch.status(p, "Building the frontend...")
         # Non-login shell with a clean env: install scripts of agent-chosen packages must not see POC Maker's keys
         # (a login shell would re-read ~/.profile, where keys are often exported).
-        await sh("bash", "-c", "cd frontend && npm install && npm run build", cwd=root, timeout=900, env=clean_env())
+        await sh(*sandbox.wrap(["bash", "-c", "cd frontend && npm install && npm run build"], root), cwd=root, timeout=900, env=clean_env())
     if (root / "requirements.txt").exists():
         orch.status(p, "Installing Python dependencies...")
-        await sh("bash", "-c", "uv venv -q --allow-existing .venv && uv pip install -q --python .venv/bin/python -r requirements.txt",
+        await sh(*sandbox.wrap(["bash", "-c", "uv venv -q --allow-existing .venv && uv pip install -q --python .venv/bin/python -r requirements.txt"], root),
                  cwd=root, timeout=900, env=clean_env())
     py = root / ".venv" / "bin" / "python"
     start = f"{py if py.exists() else 'python3'} -m uvicorn {asgi_target(root)} --host 127.0.0.1 --port {host_port}"
@@ -195,8 +196,9 @@ async def deploy_process(orch: "Orchestrator", p: Project, ws: Workspace, port: 
     # CA bundles are kept so the POC can still reach its APIs.
     env = clean_env({"PORT": str(host_port), **_app_env(p)})
     log = open(root / ".pocmaker-run.log", "w", encoding="utf-8")
-    proc = await asyncio.create_subprocess_shell(start, cwd=root, env=env,
-                                                 stdout=log, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+    argv = sandbox.shell(start, root)  # filesystem sandbox where available; dies with POC Maker (no orphans)
+    pipes = {"cwd": root, "env": env, "stdout": log, "stderr": asyncio.subprocess.STDOUT, "start_new_session": True}
+    proc = await (asyncio.create_subprocess_exec(*argv, **pipes) if argv else asyncio.create_subprocess_shell(start, **pipes))
     _procs[p.id] = proc
     url = f"http://127.0.0.1:{host_port}"
     if await healthy(url, wait_s=60):

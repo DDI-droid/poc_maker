@@ -91,10 +91,15 @@ def test_poc_env_has_only_the_users_key_never_pocmakers(client, monkeypatch, tmp
         captured.update(env=env, cmd=cmd)
         raise RuntimeError("stop here")
 
+    async def fake_exec(*argv, cwd=None, env=None, **kw):  # the sandboxed path (bwrap ... sh -c <cmd>)
+        captured.update(env=env, cmd=" ".join(argv))
+        raise RuntimeError("stop here")
+
     async def fake_sh(*a, **k):
         return 0, ""
 
     monkeypatch.setattr(deploy.asyncio, "create_subprocess_shell", fake_shell)
+    monkeypatch.setattr(deploy.asyncio, "create_subprocess_exec", fake_exec)
     monkeypatch.setattr(deploy, "sh", fake_sh)
     ws = deploy.Workspace(tmp_path / "ws")
     with pytest.raises(RuntimeError):

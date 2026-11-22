@@ -40,6 +40,7 @@ def test_clean_env_drops_provider_and_credential_like_vars(monkeypatch):
 async def test_agent_shell_and_build_checks_cannot_read_pocmakers_key(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
     ws = Workspace(tmp_path)
+    ws.ro_binds = [Path(sys.executable).parent.parent]  # the test's interpreter lives outside the workspace
     py = Path(sys.executable).as_posix()
     out = await ws.run(f'"{py}" -c "import os; print(sorted(k for k in os.environ if \'KEY\' in k), '
                        f'os.environ.get(\'OPENAI_API_KEY\'))"')

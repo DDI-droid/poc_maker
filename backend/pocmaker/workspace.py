@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import sandbox
 from .agents import S, Tool, obj
 from .sandbox import clean_env
 
@@ -32,6 +33,8 @@ class Workspace:
         self.protected: dict[str, str] = {}
         # Writer -> the only path prefixes it may write (the tester writes tests, nothing else).
         self.confine: dict[str, tuple[str, ...]] = {}
+        # Extra paths sandboxed commands may read (e.g. the real workspace's venv when running in a throwaway copy).
+        self.ro_binds: list[Path] = []
 
     def resolve(self, rel: str) -> Path:
         rel = (rel or ".").strip().lstrip("/").replace("\\", "/")
@@ -98,11 +101,15 @@ class Workspace:
     async def run(self, cmd: str, timeout: float = 180) -> str:
         if BLOCKED_CMD.search(cmd):
             return "error: command blocked by the workspace policy"
-        # Never os.environ: it holds POC Maker's own provider keys (loaded from .env).
-        proc = await asyncio.create_subprocess_shell(
-            cmd, cwd=self.root, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            env=clean_env({"CI": "1", "npm_config_yes": "true"}),
-        )
+        # Never os.environ: it holds POC Maker's own provider keys (loaded from .env). On Linux with bubblewrap the
+        # command also runs in a filesystem sandbox where only this workspace is writable.
+        env = clean_env({"CI": "1", "npm_config_yes": "true"})
+        try:
+            argv = sandbox.shell(cmd, self.root, ro=self.ro_binds)
+        except sandbox.SandboxUnavailable as e:
+            return f"error: {e}"
+        pipes = {"cwd": self.root, "stdout": asyncio.subprocess.PIPE, "stderr": asyncio.subprocess.STDOUT, "env": env}
+        proc = await (asyncio.create_subprocess_exec(*argv, **pipes) if argv else asyncio.create_subprocess_shell(cmd, **pipes))
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except asyncio.TimeoutError:

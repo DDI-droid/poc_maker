@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from .. import acceptance, visual
 from ..agents import AgentSpec, launch, run_round
 from ..domain import AgentRun, Project, Stage
+from .. import sandbox
 from ..sandbox import clean_env
 from ..workspace import Workspace
 from .deploy import free_port
@@ -577,9 +578,10 @@ class serve:
         venv = self.python or acceptance.venv_python(root)
         py = str(venv) if venv else "python3"
         port = free_port(8790)
+        argv = sandbox.wrap([py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)], root,
+                            ro=[Path(py).parent.parent] if self.python else None)
         self.proc = await asyncio.create_subprocess_exec(
-            py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), cwd=root,
-            env=clean_env(), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            *argv, cwd=root, env=clean_env(), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
             start_new_session=True)
         url = f"http://127.0.0.1:{port}/"
         import httpx
