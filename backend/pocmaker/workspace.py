@@ -27,6 +27,11 @@ class Workspace:
         self.root.mkdir(parents=True, exist_ok=True)
         # path -> task id that owns it (set by the develop stage for the current round)
         self.owners: dict[str, str] = {}
+        # Path (or "dir/" prefix) -> the only writer allowed, whatever the round: the contracts belong to the
+        # planner and the acceptance tests to the tester, so a coder or the integrator can't bend them to pass.
+        self.protected: dict[str, str] = {}
+        # Writer -> the only path prefixes it may write (the tester writes tests, nothing else).
+        self.confine: dict[str, tuple[str, ...]] = {}
 
     def resolve(self, rel: str) -> Path:
         rel = (rel or ".").strip().lstrip("/").replace("\\", "/")
@@ -58,6 +63,12 @@ class Workspace:
 
     def can_write(self, rel: str, task_id: str) -> str | None:
         key = self.resolve(rel).relative_to(self.root).as_posix()
+        if (allowed := self.confine.get(task_id)) and not key.startswith(allowed):
+            return f"error: you may only write under {', '.join(allowed)}"
+        for prefix, keeper in self.protected.items():
+            if (key == prefix or key.startswith(prefix.rstrip("/") + "/")) and keeper != task_id:
+                return (f"error: {key} belongs to the {keeper} and is read-only for you; if it is wrong, say so in "
+                        "your finish notes")
         owner = self.owners.get(key)
         if owner and owner != task_id:
             return f"error: {key} is owned by task {owner}; ask the orchestrator via your finish notes instead"

@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     integrate_iterations: int = 3
     # Design review rounds: screenshots -> vision model review -> UI fix agent (0 turns it off).
     ui_review_rounds: int = 2
+    # Acceptance tests: a tester agent writes API tests + UI click-through flows from the brief and contracts; the
+    # build checks run them and the integrator fixes the app until they pass.
+    acceptance_tests: bool = True
 
 
 class Provider(BaseModel):

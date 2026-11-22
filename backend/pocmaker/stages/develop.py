@@ -16,9 +16,10 @@ import asyncio
 import json
 import logging
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import visual
+from .. import acceptance, visual
 from ..agents import AgentSpec, launch, run_round
 from ..domain import AgentRun, Project, Stage
 from ..sandbox import clean_env
@@ -66,6 +67,9 @@ Keys and AI:
 - API errors are always JSON ({"detail": ...}); the UI reads error bodies safely and never assumes success.
 
 Rules:
+- The contracts (CONTRACTS.md, also below) are binding: use exactly their routes, entity field names, response
+  shapes and function signatures, in both directions (what you provide and what you call). Acceptance tests are
+  written from them. If a contract is wrong or missing something, follow it as far as possible and report it in needs.
 - Work efficiently: read only the files you depend on, then write your files with write_file early. Writing your
   owned files is the job; an agent that only reads has failed.
 - Write only the files your task owns (listed below) plus new files no other task owns.
@@ -86,7 +90,12 @@ requirements.txt, frontend/ (build -> frontend/dist).
 For a "ui styles" failure: read the listed component files and add real, theme-consistent CSS rules for every
 listed class in the CSS file that belongs to that component (create Foo.css next to Foo.tsx and import it if
 missing), or remove classes that serve no purpose. Don't just add empty rules.
-Finish with: {"summary": "...", "fixed": ["..."]}"""
+For "acceptance" failures: the tests under tests/acceptance/ encode the brief and the contracts (CONTRACTS.md); fix
+the APP so they pass (mismatched field names between modules, wrong calculations, routes that 500, a UI action that
+is missing or calls the wrong route). You cannot edit the tests or the contracts. If a test truly contradicts the
+brief or the contracts, don't work around it: list it in "disputed" with the reason. Re-run checks only on commands
+that don't change the workspace data (the acceptance tests run on a throwaway copy anyway).
+Finish with: {"summary": "...", "fixed": ["..."], "disputed": [{"test": "<test or flow name>", "reason": "..."}]}"""
 
 UI_FIXER = """You are the UI engineer of POC Maker. The app builds and runs, but a strict product designer reviewed
 screenshots of it (desktop and mobile) and found the problems below. Fix every critical and major issue, and the
@@ -124,7 +133,8 @@ def _task_prompt(p: Project, task: dict[str, Any], ws: Workspace, contracts: lis
         f"Run: {json.dumps(plan.get('run', {}))}\n"
         f"Architecture: {json.dumps(plan.get('architecture', []))[:2500]}\n"
         + (f"UI spec: {json.dumps(plan.get('ui'))[:2500]}\n" if plan.get("ui") else "") + "\n"
-        f"## Other tasks (parallel agents)\n" + "\n".join(others) + "\n\n"
+        + (f"## Contracts (binding; also in CONTRACTS.md)\n{md[:8000]}\n" if (md := acceptance.contracts_markdown(plan.get("contracts") or {})) else "")
+        + f"## Other tasks (parallel agents)\n" + "\n".join(others) + "\n\n"
         + (f"## Interfaces published so far\n" + "\n".join(contracts)[-5000:] + "\n\n" if contracts else "")
         + (f"## User's files\n{idx}\n\n" if (idx := files_index(p, limit=40)) else "")
         + f"## Workspace files\n{json.dumps([f for f in ws.tree() if not f.startswith('data/uploads/')][:150])}\n\n"
@@ -342,6 +352,9 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         orch.say(p, note)
     if note := await asyncio.to_thread(stage_user_files, orch, p, ws):
         orch.say(p, note)
+    # Binding contracts for every agent (read-only for them); acceptance tests are written against them.
+    acceptance.install_contracts(ws, plan)
+    done_before = {t["id"] for t in tasks if t.get("status") == "done"}
 
     contracts: list[str] = []
     needs: list[str] = []
@@ -409,9 +422,20 @@ async def run(orch: "Orchestrator", p: Project) -> None:
             needs += [f"[{tid}] {n}" for n in result.get("needs", []) if isinstance(n, str) and n.strip()]
         orch.save(p)
 
-    # Integration: deterministic checks decide; the integrator agent only fixes what they report.
     ws.owners = {}
-    checks, fixes, round_no = await integrate(orch, p, ws, contracts, round_no, label="")
+    # Acceptance tests from the brief + contracts (not from the code), by an agent that wrote none of the app.
+    if orch.settings.acceptance_tests and (ws.root / "app").is_dir():
+        changes = [f"{t.get('title', t['id'])}: {t.get('description', '')}"[:400] for t in tasks
+                   if t.get("source") == "user" and t["id"] not in done_before and t.get("status") == "done"]
+        round_no = await acceptance.write_tests(orch, p, ws, round_no, changes=changes)
+    # Integration: deterministic checks decide; the integrator agent only fixes what they report.
+    checks, fixes, round_no, disputes = await integrate(orch, p, ws, contracts, round_no, label="")
+    if disputes and acceptance.acceptance_failed(checks):
+        failing = "\n\n".join(c["output"][-1500:] for c in checks if c["name"].startswith("acceptance") and not c["ok"])
+        round_no = await acceptance.write_tests(orch, p, ws, round_no, disputes=disputes, failing=failing)
+        checks, more, round_no, _ = await integrate(orch, p, ws, contracts, round_no, label=" after test review",
+                                                    iterations=2)
+        fixes += more
     # Design review: screenshots of the running app judged by the vision model; a UI agent fixes what it reports.
     ui, round_no = await ui_review(orch, p, ws, contracts, checks, round_no)
     if ui.get("rechecked"):
@@ -421,7 +445,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
               "checks": checks, "fixed": fixes,
               "remaining": [f"{c['name']}: {c['output'][-300:]}" for c in checks if not c["ok"]],
               "summary": ", ".join(f"{c['name']} {'✓' if c['ok'] else '✗'}" for c in checks),
-              "ui_review": ui}
+              "ui_review": ui, "disputed_tests": disputes}
     plan["integration"] = result
     orch.save(p)
     done = sum(1 for t in tasks if t.get("status") == "done")
@@ -445,31 +469,40 @@ async def run(orch: "Orchestrator", p: Project) -> None:
 
 
 async def integrate(orch: "Orchestrator", p: Project, ws: Workspace, contracts: list[str], round_no: int,
-                    label: str, iterations: int | None = None) -> tuple[list[dict[str, Any]], list[str], int]:
-    """Verify; while checks fail, an integrator agent fixes them. Returns (checks, fixes, last round number)."""
+                    label: str, iterations: int | None = None
+                    ) -> tuple[list[dict[str, Any]], list[str], int, list[dict[str, Any]]]:
+    """Verify; while checks fail, an integrator agent fixes them.
+
+    Returns (checks, fixes, last round number, tests the integrator disputes)."""
     plan = p.plan or {}
     checks: list[dict[str, Any]] = []
     fixes: list[str] = []
+    disputes: list[dict[str, Any]] = []
     iterations = iterations or orch.settings.integrate_iterations
+    acceptance.protect(ws)
     for it in range(1, iterations + 1):
-        orch.status(p, f"Verifying the build{label} (pass {it}): install, compile, build, smoke test, styles...")
-        checks = await verify(ws)
+        orch.status(p, f"Verifying the build{label} (pass {it}): install, compile, build, smoke test, styles, "
+                       "acceptance tests...")
+        checks = await verify(ws, orch.store.dir(p.id))
         failed = [c for c in checks if not c["ok"]]
         orch.bus.publish(p.id, "plan", checks=checks)
         if not failed or it == iterations:
             break
         orch.status(p, f"Integrator agent fixing {len(failed)} failing check(s)...")
         round_no += 1
+        md = acceptance.contracts_markdown(plan.get("contracts") or {})
         spec = AgentSpec(
             name=f"integrator{label.strip().replace(' ', '-')}:{it}", role="coder", system=INTEGRATOR,
             task=f"## Plan\n{json.dumps({k: plan.get(k) for k in ('summary', 'stack', 'run', 'ui')})[:4000]}\n\n"
-                 f"## Failing checks\n" + "\n\n".join(f"### {c['name']}\n$ {c['cmd']}\n{c['output'][-2500:]}" for c in failed)
+                 + (f"## Contracts (binding)\n{md[:6000]}\n" if md else "")
+                 + f"## Failing checks\n" + "\n\n".join(f"### {c['name']}\n$ {c['cmd']}\n{c['output'][-3000:]}" for c in failed)
                  + f"\n\n## Interfaces\n" + "\n".join(contracts)[-4000:] + f"\n\n## Files\n{json.dumps(ws.tree())}",
-            tools=ws.tools("integrator"), max_steps=16,
-            result_hint='{"summary": "...", "fixed": [...]}')
+            tools=ws.tools("integrator"), max_steps=20 if acceptance.acceptance_failed(failed) else 16,
+            result_hint='{"summary": "...", "fixed": [...], "disputed": [{"test": "...", "reason": "..."}]}')
         [res] = await run_round(orch, p, Stage.DEVELOP, round_no, [spec])
         fixes += [str(x) for x in res.get("fixed", [])]
-    return checks, fixes, round_no
+        disputes += [d for d in res.get("disputed", []) if isinstance(d, dict) and d.get("test")]
+    return checks, fixes, round_no, disputes
 
 
 async def ui_review(orch: "Orchestrator", p: Project, ws: Workspace, contracts: list[str],
@@ -481,7 +514,7 @@ async def ui_review(orch: "Orchestrator", p: Project, ws: Workspace, contracts: 
         return {"skipped": "turned off (ui_review_rounds = 0)"}, round_no
     if not (ws.root / "frontend" / "package.json").exists():
         return {"skipped": "no frontend"}, round_no
-    if not all(c["ok"] for c in checks):
+    if not all(c["ok"] for c in checks if acceptance.is_build_check(c)):
         return {"skipped": "the build checks are failing; fix those first"}, round_no
     if not orch.llm.supports_vision("vision"):
         return {"skipped": "no vision model configured"}, round_no
@@ -523,9 +556,9 @@ async def ui_review(orch: "Orchestrator", p: Project, ws: Workspace, contracts: 
         [res] = await run_round(orch, p, Stage.DEVELOP, round_no, [spec])
         rev["fixed"] = [str(x) for x in res.get("fixed", [])]
         # The fix must not break the build: re-verify (and repair) before the next review.
-        checks, _, round_no = await integrate(orch, p, ws, contracts, round_no, label=" after UI fixes", iterations=2)
+        checks, _, round_no, _ = await integrate(orch, p, ws, contracts, round_no, label=" after UI fixes", iterations=2)
         out["rechecked"] = checks
-        if not all(c["ok"] for c in checks):
+        if not all(c["ok"] for c in checks if acceptance.is_build_check(c)):
             out["skipped"] = "the build broke after UI fixes and could not be repaired"
             break
     return out, round_no
@@ -534,13 +567,15 @@ async def ui_review(orch: "Orchestrator", p: Project, ws: Workspace, contracts: 
 class serve:
     """Run the built app (uvicorn app.main:app) on a free port for the duration of a block."""
 
-    def __init__(self, ws: Workspace) -> None:
+    def __init__(self, ws: Workspace, python: Path | None = None) -> None:
         self.ws = ws
+        self.python = python  # e.g. the real workspace's venv when serving a throwaway copy
         self.proc: asyncio.subprocess.Process | None = None
 
     async def __aenter__(self) -> str:
         root = self.ws.root
-        py = str(root / ".venv" / "bin" / "python") if (root / ".venv").exists() else "python3"
+        venv = self.python or acceptance.venv_python(root)
+        py = str(venv) if venv else "python3"
         port = free_port(8790)
         self.proc = await asyncio.create_subprocess_exec(
             py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), cwd=root,
@@ -560,7 +595,7 @@ class serve:
                     break
                 await asyncio.sleep(0.5)
         await self.__aexit__(None, None, None)
-        raise RuntimeError("the app did not start for the design review")
+        raise RuntimeError("the app did not start")
 
     async def __aexit__(self, *exc: Any) -> None:
         if self.proc and self.proc.returncode is None:
@@ -571,8 +606,9 @@ class serve:
                 self.proc.kill()
 
 
-async def verify(ws: Workspace) -> list[dict[str, Any]]:
-    """Facts, not claims: install deps, compile, build the UI, boot the server and hit it."""
+async def verify(ws: Workspace, project_dir: Path | None = None) -> list[dict[str, Any]]:
+    """Facts, not claims: install deps, compile, build the UI, boot the server and hit it; then, given the project
+    dir (where the tester's tests are kept), run the acceptance tests on a throwaway copy."""
     root, checks = ws.root, []
 
     async def check(name: str, cmd: str, timeout: float) -> bool:
@@ -601,4 +637,12 @@ async def verify(ws: Workspace) -> list[dict[str, Any]]:
         await check("frontend build", "cd frontend && npm install --no-audit --no-fund --loglevel=error && npm run build", 900)
         if (styles := visual.unstyled_check(root / "frontend")) is not None:
             checks.append(styles)
+    # Acceptance tests: only meaningful once the app imports (API) and builds and serves (UI flows). The tests are
+    # restored from the tester's snapshot first, so whatever happened to tests/ meanwhile doesn't count.
+    if project_dir is not None and acceptance.restore(ws, project_dir):
+        passed = {c["name"] for c in checks if c["ok"]}
+        if "backend import" in passed and (api := await acceptance.api_check(ws)) is not None:
+            checks.append(api)
+        if {"smoke test", "frontend build"} <= passed and (ui := await acceptance.ui_check(ws, project_dir / "review")) is not None:
+            checks.append(ui)
     return checks

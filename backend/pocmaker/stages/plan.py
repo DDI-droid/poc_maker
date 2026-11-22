@@ -12,7 +12,7 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
-from .. import secrets
+from .. import acceptance, secrets
 from ..agents import AgentSpec, run_round
 from .develop import files_index
 from ..domain import Project, Stage
@@ -52,6 +52,14 @@ Rules:
   inputs, cards) and the overall layout/navigation. Every other frontend task owns whole components as pairs
   src/components/Foo.tsx + src/components/Foo.css and styles every class it uses in its own CSS file. No separate
   "styles" task; no task owns a stylesheet for components it doesn't write. At most 3 frontend tasks.
+- Contracts (binding for every coding agent; they work in parallel and only see these): every data entity that
+  crosses a module or the API with its EXACT field names and types, every API route the frontend calls (method,
+  path, request, response shape, errors), the functions one backend module provides to another (file + signature),
+  and which route each primary UI action calls. One name per concept everywhere (never gstin in one place and
+  vendor_gstin in another). Task descriptions refer to these names.
+- "acceptance": concrete, checkable statements of what a user can do and see, with expected values where the brief
+  or the user's files give them (e.g. "uploading sample_invoice.pdf shows vendor Acme and total 1,180.00"). A tester
+  turns them into automated tests.
 - If something essential is genuinely ambiguous, use ask_user with blocking=true (planning waits). Ask at most 2.
 
 finish result shape:
@@ -62,9 +70,13 @@ finish result shape:
  "tasks": [{"id": "t1", "title": "...", "area": "frontend|backend|data|ai|infra|docs",
             "description": "<precise spec: behaviour, API routes, components, data shapes>",
             "files": ["relative/path", "..."], "depends_on": ["t0"]}],
+ "contracts": {"entities": [{"name": "Invoice", "fields": {"id": "str", "vendor_gstin": "str", "grand_total": "float"}}],
+               "api": [{"method": "POST", "path": "/api/...", "request": {...} | null, "response": {...}, "errors": "..."}],
+               "modules": [{"file": "app/services.py", "exports": ["def extract(path: str) -> Invoice"]}],
+               "ui_actions": [{"screen": "...", "action": "<button/form>", "calls": "POST /api/...", "then": "..."}]},
  "secrets": [{"name": "LLM_API_KEY", "service": "OpenAI", "purpose": "<what the key powers>"}],  // [] if none
  "run": {"port": 8000},
- "acceptance": ["<checks that prove the POC works>"]}"""
+ "acceptance": ["<what a user can do and see, with expected values>"]}"""
 
 
 def _ids(s: str) -> str:
@@ -128,7 +140,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         + "Produce the plan and call finish."
     )
     spec = AgentSpec(name="planner", role="planner", system=PLANNER, task=task, tools=[], max_steps=4,
-                     result_hint='{"summary": "...", "stack": {...}, "architecture": [...], "tasks": [...], "run": {...}, "acceptance": [...]}')
+                     result_hint='{"summary": "...", "stack": {...}, "architecture": [...], "ui": {...}, "tasks": [...], "contracts": {...}, "secrets": [...], "run": {...}, "acceptance": [...]}')
     [result] = await run_round(orch, p, Stage.PLAN, 1, [spec])
     if not result.get("tasks"):
         # The agent loop can end without a usable plan on small models; ask once more, directly.
@@ -136,6 +148,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     plan = normalise(result)
     plan["animation"] = None
     p.plan = plan
+    await acceptance.ensure_contracts(orch, p)  # wave 0: binding names and shapes before any coder starts
     orch.save(p)
     orch.bus.publish(p.id, "plan", plan=plan)
     orch.say(

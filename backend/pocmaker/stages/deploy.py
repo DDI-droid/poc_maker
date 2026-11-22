@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 
 import httpx
 
-from .. import secrets
+from .. import acceptance, secrets
 from ..agents import AgentSpec, run_round
 from ..domain import Project, Stage
 from ..sandbox import clean_env
@@ -206,6 +206,7 @@ async def deploy_process(orch: "Orchestrator", p: Project, ws: Workspace, port: 
 
 async def run(orch: "Orchestrator", p: Project) -> None:
     ws = Workspace(orch.store.workspace(p.id))
+    acceptance.protect(ws)  # the deploy fixer can't edit the contracts or the tests either
     plan = p.plan or {}
     port = int((plan.get("run") or {}).get("port") or 8000)
     if not (ws.root / "Dockerfile").exists():
