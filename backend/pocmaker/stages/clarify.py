@@ -23,6 +23,9 @@ Decide whether you know enough to build a convincing POC.
 - If key facts are missing (who it is for, the core flows, what data it uses, must-have features, look and feel),
   ask at most 3 short, specific questions. Offer 2-4 likely answers for each so the user can just click one.
   Never ask about anything you can reasonably assume; never ask what the attachments already answer.
+- Never ask about the tech stack, framework, language or hosting: every POC is built as a FastAPI (Python) backend
+  + React (Vite, TypeScript) frontend with SQLite, deployed in Docker. Offering other choices promises what the
+  build can't deliver. Ask about what the product does, not how it is built.
 - If you know enough, or the user says to go ahead, or {rounds_left} is 0, produce the brief. Record every guess you
   made under "assumptions".
 
