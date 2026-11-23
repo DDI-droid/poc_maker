@@ -67,6 +67,30 @@ def provider_key_vars() -> set[str]:
         return set()
 
 
+def _own_venv_bin() -> Path | None:
+    """POC Maker's own virtualenv bin dir (`uv run` puts it first on PATH), or None outside a venv."""
+    if sys.prefix == sys.base_prefix:
+        return None
+    return Path(sys.prefix).resolve() / ("Scripts" if os.name == "nt" else "bin")
+
+
+def _child_path(path: str) -> str:
+    """PATH without POC Maker's own venv: an agent's `pip install` or `python` must never reach POC Maker's
+    environment (VIRTUAL_ENV is already dropped; this removes the PATH entry that would still win)."""
+    own = _own_venv_bin()
+    if own is None:
+        return path
+    keep = []
+    for entry in path.split(os.pathsep):
+        try:
+            if entry and Path(entry).resolve() == own:
+                continue
+        except OSError:
+            pass
+        keep.append(entry)
+    return os.pathsep.join(keep)
+
+
 def clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """A child-process environment without POC Maker's keys or anything credential-like.
 
@@ -77,6 +101,8 @@ def clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         if (k in SAFE_VARS or k.upper() in SAFE_VARS or k.startswith(SAFE_PREFIXES))
         and not SECRETISH.search(k) and k not in drop
     }
+    for k in [k for k in env if k.upper() == "PATH"]:
+        env[k] = _child_path(env[k])
     env.update(extra or {})
     return env
 
@@ -146,6 +172,44 @@ def hidden_paths() -> list[Path]:
     return [p for p in _outermost(paths) if p.exists()]
 
 
+def tool_dirs(path: str | None = None) -> list[Path]:
+    """Home directories the sandbox must keep readable so agents' commands find their toolchains.
+
+    The fixed TOOL_DIRS cover the usual installers. Toolchains installed elsewhere in home (e.g. Node unpacked in
+    ~/.local/opt and linked from ~/.local/bin) are found from PATH: every PATH entry under home, plus the install
+    prefix of each symlinked executable in it whose target is `<prefix>/bin/<tool>` elsewhere in home. Home itself,
+    POC Maker's repo and the data dir are never exposed this way."""
+    from .config import REPO_DIR
+
+    home = Path.home().resolve()
+    never = [REPO_DIR.resolve(), Path(_settings().data_dir).resolve()]
+
+    def ok(p: Path) -> bool:
+        return (p != home and p.is_relative_to(home) and p.exists()
+                and not any(p == n or p.is_relative_to(n) or n.is_relative_to(p) for n in never))
+
+    found = [home / rel for rel in TOOL_DIRS]
+    for entry in (path if path is not None else os.environ.get("PATH", "")).split(os.pathsep):
+        if not entry:
+            continue
+        try:
+            d = Path(entry).resolve()
+        except OSError:
+            continue
+        if not ok(d) or not d.is_dir():
+            continue
+        found.append(d)
+        for f in d.iterdir():
+            if f.is_symlink():
+                try:
+                    target = f.resolve(strict=True)
+                except OSError:
+                    continue
+                if target.parent.name == "bin":  # an install prefix (<prefix>/bin/tool); anything else isn't followed
+                    found.append(target.parent.parent)
+    return _outermost([p for p in found if ok(p.resolve())])
+
+
 def wrap(argv: list[str], root: Path, *, ro: list[Path] | None = None, die_with_parent: bool = True) -> list[str]:
     """`argv` inside a bwrap sandbox whose only writable project path is `root` (plus read-only `ro` paths);
     unchanged without a sandbox. The command dies with bwrap and with POC Maker (no orphans)."""
@@ -155,16 +219,14 @@ def wrap(argv: list[str], root: Path, *, ro: list[Path] | None = None, die_with_
             raise SandboxUnavailable("POCMAKER_SANDBOX=bwrap but bubblewrap is not usable here: " + describe()["note"])
         return argv
     root = Path(root).resolve()
-    home = Path.home()
     args = [bw, "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
             "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
     if die_with_parent:
         args.append("--die-with-parent")
     for h in hidden_paths():
         args += ["--tmpfs", str(h)]
-    for rel in TOOL_DIRS:
-        if (p := home / rel).exists():
-            args += ["--ro-bind", str(p), str(p)]
+    for p in tool_dirs():
+        args += ["--ro-bind", str(p), str(p)]
     # Package caches of their own (shared by POCs, never POC Maker's ~/.cache): a poisoned wheel or tarball can't
     # reach POC Maker's own installs.
     cache = Path(_settings().data_dir).resolve() / "sandbox-cache"
