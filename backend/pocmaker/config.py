@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     # read:repository scope). Unset workspace: the dummy DPA catalog is used instead.
     bitbucket_workspace: str | None = None
     bitbucket_repos: str = "healthcare_poc,social_listening"
+    # DPA's Sutradhar as a model choice for the POCs' own AI features (offered in chat next to OpenAI and any other
+    # OpenAI-compatible endpoint). The URL must be reachable from the deployed POC. On-prem with no auth enforced, so
+    # no key is asked unless sutradhar_key_required. Default: the vLLM head node, verified 2026-11-23 to accept the
+    # POCs' requests; the orchestrator gateway (http://10.204.240.90:8011/v1) was down that day.
+    sutradhar_base_url: str = "http://10.204.240.167:8888/v1"
+    sutradhar_model: str = "mimo-v2.6-flash"
+    sutradhar_key_required: bool = False
     # GitHub research (search_github / github_repo tools, GitHub as a survey source, cloning a GitHub base).
     # Off for now: not finished, and unauthenticated search hits GitHub's rate limit. POCMAKER_GITHUB_ENABLED=true.
     github_enabled: bool = False

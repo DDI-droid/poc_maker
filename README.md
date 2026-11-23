@@ -39,6 +39,19 @@ to submit that POC's own key now or later (notification + Deploy tab → Keys). 
 `data/secrets/<project>.json` (mode 600, git-ignored, outside the project folder), never in chat, answers or
 prompts, and are injected only into that POC's container. Deployed POCs listen on 127.0.0.1 only.
 
+When the POC has AI features, the chat asks which model it should use: **DPA Sutradhar** (on-prem, no key needed;
+`POCMAKER_SUTRADHAR_BASE_URL`, `POCMAKER_SUTRADHAR_MODEL`, `POCMAKER_SUTRADHAR_KEY_REQUIRED`), **OpenAI**, or another
+OpenAI-compatible endpoint (base URL asked). Then the model (from the endpoint's own list when it answers), then the
+key in a masked field in the chat. The POC gets `LLM_BASE_URL`, `LLM_MODEL` and its key; an answer given after the POC
+is live restarts it with the new settings (`pocllm.py`).
+
+## DPA connector
+
+With `POCMAKER_BITBUCKET_WORKSPACE` set, the survey's internal assets come from DPA's Bitbucket: only the repos in
+`POCMAKER_BITBUCKET_REPOS` (default `healthcare_poc,social_listening`), any branch, read-only. Credentials in `.env`:
+`BITBUCKET_EMAIL` + `BITBUCKET_API_TOKEN` (Atlassian API token, scope `read:repository`) or `BITBUCKET_ACCESS_TOKEN`.
+Without a workspace the dummy catalog is used; with a workspace but no credentials there is no DPA connector at all.
+
 ## How a build is checked
 
 - **Contracts.** The plan fixes entities (exact field names), API routes and shapes, cross-module signatures and

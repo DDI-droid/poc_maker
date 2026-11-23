@@ -63,8 +63,9 @@ Keys and AI:
 - Never hardcode, invent or borrow keys. Read every key/token from an environment variable at runtime (backend only,
   never in frontend code); the user supplies their own. Model calls: OpenAI chat-completions with env LLM_API_KEY,
   LLM_BASE_URL (default https://api.openai.com/v1), LLM_MODEL (default gpt-6-luna); send "max_completion_tokens",
-  never "max_tokens" or "temperature". If the key is missing, the feature returns a clear JSON message and the UI shows
-  "Add your OpenAI key to enable <feature>" while everything else keeps working.
+  never "max_tokens" or "temperature". The provider is the user's choice (DPA Sutradhar, OpenAI or another
+  OpenAI-compatible endpoint): never hardcode a provider, URL or model. If the key is missing, the feature returns a
+  clear JSON message and the UI shows "Add your model key to enable <feature>" while everything else keeps working.
 - API errors are always JSON ({"detail": ...}); the UI reads error bodies safely and never assumes success.
 
 Rules:

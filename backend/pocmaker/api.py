@@ -120,10 +120,16 @@ async def answer(pid: str, qid: str, body: Answer):  # async: resolves futures o
     if q is not None and q.kind == "secret":
         # Keys never travel as answer text (answers are stored and shown to agents): use the key endpoints.
         raise HTTPException(400, "This question takes a key: use PUT /secrets/{name} or POST /secrets/{name}/later")
+    fresh = q is not None and q.answer is None
     try:
-        return orch().answer_question(pid, qid, body.answer).model_dump()
+        answered = orch().answer_question(pid, qid, body.answer)
     except KeyError:
         raise HTTPException(404, "question not found")
+    if fresh and answered.topic.startswith("llm-"):  # the POC's model choice: the next step of the chat flow
+        from . import pocllm
+
+        await pocllm.on_answer(orch(), p, answered)
+    return answered.model_dump()
 
 
 class SecretValue(BaseModel):

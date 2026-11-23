@@ -75,13 +75,21 @@ def requirement(p: Project, name: str) -> SecretRequirement | None:
     return next((s for s in p.secrets if s.name == name), None)
 
 
-def register(orch: "Orchestrator", p: Project, needs: list[dict[str, Any]] | list[str], asked_by: str) -> list[str]:
-    """Record keys the POC needs and ask the user for each new one (non-blocking: the build goes on)."""
+def register(orch: "Orchestrator", p: Project, needs: list[dict[str, Any]] | list[str], asked_by: str,
+             llm_flow: bool = False) -> list[str]:
+    """Record keys the POC needs and ask the user for each new one (non-blocking: the build goes on).
+
+    LLM_API_KEY belongs to the chat flow in pocllm.py once it has started (provider and model first, then the key,
+    none for Sutradhar); only that flow (llm_flow=True) registers it."""
+    from . import pocllm
+
     added = []
     for raw in needs or []:
         item = {"name": raw} if isinstance(raw, str) else dict(raw or {})
         name = str(item.get("name") or "").strip().upper()
         if not NAME_RE.match(name) or requirement(p, name):
+            continue
+        if name == pocllm.LLM_KEY and pocllm.owns_key(p) and not llm_flow:
             continue
         service = str(item.get("service") or "").strip() or name.split("_")[0].title()
         purpose = str(item.get("purpose") or "").strip()

@@ -35,7 +35,7 @@ export function SecretForm({ pid, name, onDone, allowLater = true, cta = "Save k
   );
 }
 
-function QuestionCard({ q, pid }: { q: Question; pid: string }) {
+export function QuestionCard({ q, pid }: { q: Question; pid: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const submit = async (a: string) => {

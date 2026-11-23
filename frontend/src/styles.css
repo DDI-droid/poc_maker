@@ -220,6 +220,8 @@ details > summary.kv-k { cursor: pointer; }
 .link { background: none; border: 0; color: var(--muted); font-size: 12px; }
 .qcard { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .qcard.blocking { border-color: #6b5410; }
+.chat-questions { display: flex; flex-direction: column; gap: 10px; margin-left: 40px; max-width: 640px; }
+.chat-questions .qcard { border-color: var(--accent); }
 .qmeta { display: flex; gap: 6px; }
 .qtext { font-weight: 500; }
 .qanswer { display: flex; gap: 6px; }

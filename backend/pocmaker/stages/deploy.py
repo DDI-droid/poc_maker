@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 
 import httpx
 
-from .. import acceptance, secrets
+from .. import acceptance, pocllm, secrets
 from ..agents import AgentSpec, run_round
 from ..domain import Project, Stage
 from .. import sandbox
@@ -129,10 +129,11 @@ POC_LLM_DEFAULTS = {"LLM_BASE_URL": "https://api.openai.com/v1", "LLM_MODEL": "g
 
 
 def _app_env(p: Project) -> dict[str, str]:
-    """Env for the POC: non-secret AI defaults + only the keys the user supplied for THIS project.
+    """Env for the POC: AI defaults, the model the user chose in chat (pocllm), and only the keys the user supplied for
+    THIS project.
 
     Never POC Maker's own provider keys (owner's rule): a POC that needs a key asks the user for its own."""
-    return {**POC_LLM_DEFAULTS, **secrets.env_for(p)}
+    return {**POC_LLM_DEFAULTS, **pocllm.env(p), **secrets.env_for(p)}
 
 
 async def _fix(orch: "Orchestrator", p: Project, ws: Workspace, logs: str, attempt: int) -> None:

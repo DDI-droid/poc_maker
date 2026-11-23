@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type 
 import { api } from "../api";
 import type { Attachment, Message, Project } from "../types";
 import { Markdown } from "./Markdown";
+import { QuestionCard } from "./Notifications";
 
 const KIND_ICON: Record<string, string> = {
   pdf: "📄", document: "📝", presentation: "📊", spreadsheet: "📈", image: "🖼️", video: "🎬",
@@ -95,6 +96,9 @@ export function Chat({ project }: { project: Project }) {
   };
 
   const empty = project.messages.length === 0;
+  // The POC's model choice (provider, model, key) is asked right here in the chat, not only in the bell panel.
+  const inChat = project.questions.filter((q) => q.answer === null
+    && ((q.topic ?? "").startsWith("llm-") || (q.kind === "secret" && q.secret_name === "LLM_API_KEY")));
   return (
     <section
       className={`chat ${drag ? "drag" : ""}`}
@@ -119,6 +123,11 @@ export function Chat({ project }: { project: Project }) {
         {project.messages.filter((m) => m.role !== "system").map((m, i, arr) => (
           <Bubble key={m.id} m={m} project={project} onQuick={onQuick} last={i === arr.length - 1} />
         ))}
+        {inChat.length > 0 && (
+          <div className="chat-questions">
+            {inChat.map((q) => <QuestionCard key={q.id} q={q} pid={project.id} />)}
+          </div>
+        )}
         {project.busy && <div className="typing"><span /><span /><span /></div>}
         <div ref={endRef} />
       </div>

@@ -50,6 +50,7 @@ export interface Question {
   context: string;
   kind?: "text" | "secret";
   secret_name?: string | null;
+  topic?: string;
   answer: string | null;
   asked_at: number;
   answered_at: number | null;

@@ -68,6 +68,7 @@ class Question(BaseModel):
     context: str = ""
     kind: Literal["text", "secret"] = "text"  # secret: answered through the key endpoints, never in the answer text
     secret_name: str | None = None
+    topic: str = ""  # e.g. "llm-provider": answers drive a follow-up flow (pocllm.py); the chat shows these inline
     answer: str | None = None
     asked_at: float = Field(default_factory=now)
     answered_at: float | None = None
@@ -156,6 +157,8 @@ class Project(BaseModel):
     runs: list[AgentRun] = Field(default_factory=list)
     deployment: dict[str, Any] | None = None
     secrets: list[SecretRequirement] = Field(default_factory=list)
+    # The model the POC's own AI features use, chosen by the user in chat (pocllm.py): provider, base_url, model.
+    poc_llm: dict[str, str] = Field(default_factory=dict)
     error: str | None = None
 
 

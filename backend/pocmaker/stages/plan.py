@@ -12,7 +12,7 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
-from .. import acceptance, secrets
+from .. import acceptance, pocllm, secrets
 from ..agents import AgentSpec, run_round
 from .develop import files_index
 from ..domain import Project, Stage
@@ -39,8 +39,10 @@ Rules:
   an environment variable at runtime and listed in "secrets" (the user is asked for their own key). For model calls use
   the OpenAI chat-completions API with env LLM_API_KEY (secret), LLM_BASE_URL (default https://api.openai.com/v1) and
   LLM_MODEL (default gpt-6-luna); send "max_completion_tokens" (never "max_tokens") and no "temperature" (reasoning
-  models reject both). Without the key the app must still run: the AI feature shows a clear "add your OpenAI key to
-  enable this" state instead of failing. Don't use AI where the brief rules out cloud APIs.
+  models reject both). The user picks the provider later (DPA's Sutradhar, OpenAI or another OpenAI-compatible
+  endpoint), so never hardcode a provider, URL or model. Without the key the app must still run: the AI feature shows
+  a clear "add your model key to enable this" state instead of failing. Don't use AI where the brief rules out cloud
+  APIs.
 - 5-10 tasks. Each task is one coding agent's job: a coherent set of 1-4 files it fully owns, listed in "files".
   No two tasks write the same file. Keep dependencies minimal so many tasks run in parallel.
 - The UI must look polished and be obvious at first glance; it is judged from screenshots by a strict designer.
@@ -156,8 +158,13 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         f"**Plan ready**: {len(plan['tasks'])} tasks in {plan['waves']} parallel waves.\n\n{plan['summary']}",
         kind="plan",
     )
-    # Keys the POC needs: ask the user for their own (never POC Maker's). Non-blocking: the build goes on.
-    secrets.register(orch, p, plan.get("secrets") or [], asked_by="planner")
+    # AI features: ask in chat which model the POC should use (Sutradhar, OpenAI or another endpoint), then its key.
+    needs = plan.get("secrets") or []
+    if pocllm.needs_llm(needs):
+        llm = next((n for n in needs if isinstance(n, dict) and str(n.get("name", "")).upper() == pocllm.LLM_KEY), {})
+        pocllm.start(orch, p, purpose=str(llm.get("purpose") or "")[:120])
+    # Other keys the POC needs: ask the user for their own (never POC Maker's). Non-blocking: the build goes on.
+    secrets.register(orch, p, needs, asked_by="planner")
     asyncio.create_task(_animate(orch, p))
 
 
