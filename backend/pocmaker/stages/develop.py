@@ -77,7 +77,10 @@ Rules:
 - Other tasks build the rest in parallel: follow the plan's file layout and the published interfaces exactly so
   everything fits together. Read existing files before depending on them.
 - Prefer small, dependable dependencies; pin versions in requirements.txt / package.json.
-- Check your work when possible (e.g. `python -m py_compile <file>`); don't start long-running servers.
+- Don't install packages or set up environments: commands run in a sandbox where the system and home directory are
+  read-only, and after your round the build checks install requirements.txt into the workspace's .venv, install
+  the frontend packages and run everything. Check syntax with `python -m py_compile <file>`; never spend steps on
+  pip/npm installs or import checks of third-party packages. Don't start long-running servers.
 - If you truly need a decision from the user, use ask_user (blocking only if you cannot proceed at all).
 Finish with: {"summary": "...", "files": ["..."], "interfaces": "<routes, exports, env vars others rely on>",
 "needs": ["<changes needed in files you don't own, if any>"]}"""
@@ -229,6 +232,44 @@ def stage_user_files(orch: "Orchestrator", p: Project, ws: Workspace) -> str | N
             + (f"; {skipped} skipped (size limit)." if skipped else "."))
 
 
+def coder_spec(p: Project, task: dict[str, Any], ws: Workspace, contracts: list[str]) -> AgentSpec:
+    """The coding agent for one task. Its step budget grows with the files it owns, and from halfway through a
+    checkpoint tells it which owned files are still missing (box1 live run: mimo spent 12 of 14 steps reading and
+    trying to install packages, then ran out with 3 of 4 files unwritten, three attempts in a row)."""
+    owned = [f for f in task.get("files", []) if isinstance(f, str)]
+    max_steps = max(14, 8 + 3 * len(owned))
+
+    def checkpoint(step: int, total: int) -> str | None:
+        if step < total // 2 or step >= total:
+            return None
+        missing = missing_files(ws, task)
+        if not missing:
+            return None
+        return (f"Step {step} of {total}: these files you own are still not written: {', '.join(missing)}. "
+                "Stop reading and running commands. Write them now with write_file, one complete file per step, "
+                "then call finish.")
+
+    return AgentSpec(name=f"dev:{task['id']}:{str(task.get('title', ''))[:28]}", role="coder", system=CODER,
+                     task=_task_prompt(p, task, ws, contracts), tools=ws.tools(task["id"]), max_steps=max_steps,
+                     result_hint='{"summary": "...", "files": [...], "interfaces": "...", "needs": [...]}',
+                     checkpoint=checkpoint)
+
+
+def attempt_feedback(problem: str, run: AgentRun, missing: list[str]) -> str:
+    """What the next attempt is told: the problem, what the last attempt spent its steps on, and what to do first."""
+    tools: dict[str, int] = {}
+    for line in run.trail:
+        name = line.split(" ", 2)[1] if " " in line else ""
+        if name and name != "(nudged)":
+            tools[name] = tools.get(name, 0) + 1
+    used = ", ".join(f"{n} x{k}" for n, k in sorted(tools.items(), key=lambda kv: -kv[1])) or "nothing"
+    out = f"{problem}. It used {run.steps} steps on: {used}."
+    if missing:
+        out += (f" Still missing: {', '.join(missing)} (files already written are kept). Write the missing files "
+                "first, before reading anything else.")
+    return out
+
+
 def missing_files(ws: Workspace, task: dict[str, Any]) -> list[str]:
     out = []
     for f in task.get("files", []):
@@ -378,12 +419,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         else:
             round_no += 1
             ws.owners = round_owners(tasks, status, {t["id"] for t in ready} | set(carried))
-            specs = [
-                AgentSpec(name=f"dev:{t['id']}:{str(t.get('title', ''))[:28]}", role="coder", system=CODER,
-                          task=_task_prompt(p, t, ws, contracts), tools=ws.tools(t["id"]), max_steps=14,
-                          result_hint='{"summary": "...", "files": [...], "interfaces": "...", "needs": [...]}')
-                for t in ready
-            ]
+            specs = [coder_spec(p, t, ws, contracts) for t in ready]
             orch.status(p, f"Build round {round_no}: {len(specs)} coding agents in parallel"
                         + (f" ({len(carried)} waiting on you)" if carried else "") + "...")
             for t in ready:
@@ -412,7 +448,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
             if problem:
                 task["attempts"] = task.get("attempts", 1) + 1
                 if task["attempts"] <= 2:
-                    task["feedback"] = problem
+                    task["feedback"] = attempt_feedback(problem, run_, missing)
                     _set_task_status(orch, p, tid, "todo")  # retried in the next round
                 else:
                     _set_task_status(orch, p, tid, "failed")

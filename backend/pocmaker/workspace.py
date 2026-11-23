@@ -19,6 +19,7 @@ from .sandbox import clean_env
 
 SKIP_DIRS = {"node_modules", ".git", ".venv", "__pycache__", "dist", "build", ".next"}
 MAX_READ = 20_000
+RUN_TIMEOUT_MAX = 900.0  # seconds; the run tool caps what agents ask for
 BLOCKED_CMD = re.compile(r"(\brm\s+-rf\s+/(?!\S)|\bsudo\b|\bshutdown\b|\breboot\b|\bmkfs\b|:\(\)\s*\{|\bdd\s+if=)")
 
 
@@ -134,7 +135,12 @@ class Workspace:
             return self.edit(a.get("path", ""), a.get("old", ""), a.get("new", ""), task_id)
 
         async def _run(a: dict[str, Any]) -> Any:
-            return await self.run(a.get("command", ""), float(a.get("timeout", 180)))
+            # Seconds, capped: models often pass milliseconds (box1 run: timeout=120000, i.e. 33 hours).
+            try:
+                timeout = float(a.get("timeout") or 180)
+            except (TypeError, ValueError):
+                timeout = 180.0
+            return await self.run(a.get("command", ""), min(max(timeout, 1.0), RUN_TIMEOUT_MAX))
 
         tools = [
             Tool("list_files", "List files in the workspace (or a sub-directory).", {"type": "object", "properties": {"path": S}}, _list),
@@ -144,6 +150,6 @@ class Workspace:
         ]
         if allow_shell:
             tools.append(Tool("run", "Run a shell command in the workspace root (e.g. 'python -m py_compile app.py', "
-                              "'npm install', 'npm run build'). Returns exit code and output.",
+                              "'npm install', 'npm run build'). timeout is in seconds (default 180, max 900). Returns exit code and output.",
                               {"type": "object", "properties": {"command": S, "timeout": {"type": "number"}}, "required": ["command"]}, _run))
         return tools

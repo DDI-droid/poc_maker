@@ -49,6 +49,9 @@ class AgentSpec:
     max_steps: int = 6
     # JSON shape the agent must pass to finish(); shown to the model.
     result_hint: str = '{"summary": "..."}'
+    # Called before each model call with (step, max_steps); a returned string is sent to the agent as a user message.
+    # Used to enforce progress in code (e.g. "your owned files are still missing") rather than hoping for it.
+    checkpoint: Callable[[int, int], str | None] | None = None
 
 
 def obj(props: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -127,6 +130,11 @@ async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: Agen
         run.steps = step + 1
         set_scope(step=step + 1)
         last = step == spec.max_steps - 1
+        nudge = spec.checkpoint(step + 1, spec.max_steps) if spec.checkpoint else None
+        if nudge:
+            log.info("agent %s step %d nudged: %s", spec.name, step + 1, nudge[:200])
+            _trail(run, f"{step + 1}: (nudged)")
+            messages.append({"role": "user", "content": nudge})
         if last:
             messages.append({"role": "user", "content": f"Final step: call finish now with your best result. Shape: {spec.result_hint}"})
         res = await orch.llm.chat(spec.role, messages, tools=schemas)
@@ -159,8 +167,32 @@ async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: Agen
                 out = await tool.fn(c.arguments) if tool else f"error: unknown tool {c.name}"
             except Exception as e:  # tool errors go back to the model, not up the stack
                 out = f"error: {e}"
+            entry = f"{step + 1}: {c.name} {_brief_args(c.arguments)} -> {_first_line(out)}"
+            log.info("agent %s %s", spec.name, entry)
+            _trail(run, entry)
             messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": _clip(out)})
     return {"summary": "agent ran out of steps", "incomplete": True}
+
+
+TRAIL_MAX = 40
+
+
+def _trail(run: AgentRun, entry: str) -> None:
+    """What the agent did, one short line per tool call (kept on the run: shown in the UI, used for retry feedback)."""
+    run.trail.append(entry[:200])
+    del run.trail[:-TRAIL_MAX]
+
+
+def _brief_args(args: dict[str, Any]) -> str:
+    keep = {k: (f"<{len(v)} chars>" if isinstance(v, str) and len(v) > 100 else v) for k, v in args.items()}
+    return json.dumps(keep, default=str)[:140]
+
+
+def _first_line(out: Any) -> str:
+    s = out if isinstance(out, str) else json.dumps(out, default=str)
+    lines = [l for l in s.strip().splitlines() if l.strip()]
+    head = " | ".join(lines[:2]) if lines and lines[0].startswith("exit ") else (lines[0] if lines else "")
+    return head[:120]
 
 
 def launch(

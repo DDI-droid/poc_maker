@@ -135,6 +135,7 @@ class AgentRun(BaseModel):
     started_at: float | None = None
     ended_at: float | None = None
     steps: int = 0
+    trail: list[str] = Field(default_factory=list)  # one short line per tool call (agents.py), newest last
 
 
 class Project(BaseModel):
