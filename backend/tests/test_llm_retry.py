@@ -55,3 +55,10 @@ async def test_request_errors_and_read_timeouts_are_not_retried(monkeypatch, out
     with pytest.raises(LLMError):
         await client.chat("orchestrator", [{"role": "user", "content": "hi"}])
     assert len(seen) == 1
+
+
+def test_default_timeout_covers_slow_on_prem_generations():
+    """mimo's long generations take 1000-1340 s under load; the old 600 s default cut them off (not retried)."""
+    from pocmaker.config import Provider
+
+    assert Provider(base_url="http://x/v1").timeout_s >= 1400

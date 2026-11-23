@@ -24,6 +24,7 @@ providers:
   sutradhar:
     base_url: http://127.0.0.1:8000/v1
     api_key_env: SUTRADHAR_API_KEY
+    timeout_s: 2400   # mimo's long generations run 1000-1340 s under load (calls are non-streaming)
 
 roles:
   orchestrator:

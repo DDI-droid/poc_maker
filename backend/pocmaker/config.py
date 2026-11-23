@@ -64,7 +64,9 @@ class Settings(BaseSettings):
 class Provider(BaseModel):
     base_url: str
     api_key_env: str | None = None
-    timeout_s: float = 600.0
+    # Whole-request read timeout (calls are non-streaming). On-prem mimo's long generations take 1000-1340 s under
+    # load; 600 s cut them off. A read timeout is not retried, so this must cover the slowest real generation.
+    timeout_s: float = 2400.0
     retries: int = 2  # extra attempts after a dropped connection or a 429/5xx (each attempt is logged and audited)
 
     @property
