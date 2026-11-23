@@ -262,6 +262,10 @@ class Orchestrator:
                 return
             self.set_stage(p, stage)
             await runner(self, p)
+        if (p.deployment or {}).get("status") == "failed":
+            # Not live: stay in Deploy so a message or /resume retries it (box1 run: a failed deploy showed as Live).
+            self.status(p, "Deployment failed. Send a message (or resume) to try again.")
+            return
         self.set_stage(p, Stage.LIVE)
 
 

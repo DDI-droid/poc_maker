@@ -234,3 +234,27 @@ async def test_retrying_by_message_clears_the_previous_error(tmp_path):
     orch.run(p.id, fine)
     await orch._tasks[p.id]
     assert p.error is None
+
+
+async def test_a_failed_deploy_is_not_marked_live(tmp_path, monkeypatch):
+    """box1 live run: deploy failed after 3 attempts but the project still moved to Live."""
+    from pocmaker import stages
+
+    store = ProjectStore(tmp_path)
+    orch = Orchestrator(store, EventBus(), FakeLLM())
+    p = store.create("t")
+    outcome = {"status": "failed"}
+
+    async def noop(o, proj):
+        pass
+
+    async def fake_deploy(o, proj):
+        proj.deployment = dict(outcome)
+
+    monkeypatch.setattr(stages, "RUNNERS", {Stage.SURVEY: noop, Stage.PLAN: noop, Stage.DEVELOP: noop,
+                                            Stage.DEPLOY: fake_deploy})
+    await orch.advance(p)
+    assert p.stage == Stage.DEPLOY and "failed" in p.status_line.lower()
+    outcome["status"] = "running"
+    await orch.advance(p)  # a retry starts from Deploy and goes live once it works
+    assert p.stage == Stage.LIVE
