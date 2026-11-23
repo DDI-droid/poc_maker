@@ -262,6 +262,14 @@ class Orchestrator:
                 return
             self.set_stage(p, stage)
             await runner(self, p)
+            if stage == Stage.DEVELOP:
+                from .stages import develop
+
+                if not develop.deployable(p):
+                    # The build still fails after the repair passes: never deploy a known-broken app. Stay in Develop;
+                    # a message or /resume repairs again.
+                    self.status(p, "The build still fails, so it was not deployed. Send a message to try again.")
+                    return
         if (p.deployment or {}).get("status") == "failed":
             # Not live: stay in Deploy so a message or /resume retries it (box1 run: a failed deploy showed as Live).
             self.status(p, "Deployment failed. Send a message (or resume) to try again.")

@@ -460,11 +460,16 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         orch.save(p)
 
     ws.owners = {}
+    # Whole files a failed task never wrote are a coding agent's job, not the integrator's: one more attempt now that
+    # the rest of the app is on disk.
+    round_no = await recover_failed_tasks(orch, p, ws, tasks, contracts, round_no)
     # Acceptance tests from the brief + contracts (not from the code), by an agent that wrote none of the app.
-    if orch.settings.acceptance_tests and (ws.root / "app").is_dir():
-        changes = [f"{t.get('title', t['id'])}: {t.get('description', '')}"[:400] for t in tasks
-                   if t.get("source") == "user" and t["id"] not in done_before and t.get("status") == "done"]
+    changes = [f"{t.get('title', t['id'])}: {t.get('description', '')}"[:400] for t in tasks
+               if t.get("source") == "user" and t["id"] not in done_before and t.get("status") == "done"]
+    tests_pending = orch.settings.acceptance_tests
+    if tests_pending and (ws.root / "app").is_dir():
         round_no = await acceptance.write_tests(orch, p, ws, round_no, changes=changes)
+        tests_pending = False
     # Integration: deterministic checks decide; the integrator agent only fixes what they report.
     checks, fixes, round_no, disputes = await integrate(orch, p, ws, contracts, round_no, label="")
     if disputes and acceptance.acceptance_failed(checks):
@@ -473,13 +478,29 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         checks, more, round_no, _ = await integrate(orch, p, ws, contracts, round_no, label=" after test review",
                                                     iterations=2)
         fixes += more
+    # Still broken: repair it ourselves before giving up (unfinished tasks again, then the integrator on what the
+    # checks still report). A build that still fails after this is not deployed.
+    cycles = orch.settings.repair_cycles
+    for cycle in range(1, cycles + 1):
+        if build_ok(checks):
+            break
+        failing_names = ", ".join(c["name"] for c in checks if acceptance.is_build_check(c) and not c["ok"])
+        orch.say(p, f"The build still fails ({failing_names}). Repair pass {cycle} of {cycles}: fixing it myself.",
+                 kind="build-update")
+        round_no = await recover_failed_tasks(orch, p, ws, tasks, contracts, round_no)
+        if tests_pending and (ws.root / "app").is_dir():
+            round_no = await acceptance.write_tests(orch, p, ws, round_no, changes=changes)
+            tests_pending = False
+        checks, more, round_no, _ = await integrate(orch, p, ws, contracts, round_no, label=f" (repair {cycle})",
+                                                    iterations=2)
+        fixes += more
     # Design review: screenshots of the running app judged by the vision model; a UI agent fixes what it reports.
     ui, round_no = await ui_review(orch, p, ws, contracts, checks, round_no)
     if ui.get("rechecked"):
         checks = ui.pop("rechecked")
     ok = all(c["ok"] for c in checks)
     result = {"status": "working" if ok else ("partial" if any(c["ok"] for c in checks) else "broken"),
-              "checks": checks, "fixed": fixes,
+              "build_ok": build_ok(checks), "checks": checks, "fixed": fixes,
               "remaining": [f"{c['name']}: {c['output'][-300:]}" for c in checks if not c["ok"]],
               "summary": ", ".join(f"{c['name']} {'✓' if c['ok'] else '✗'}" for c in checks),
               "ui_review": ui, "disputed_tests": disputes}
@@ -495,14 +516,53 @@ async def run(orch: "Orchestrator", p: Project) -> None:
                    + f". {last.get('first_impression', '')}")
     elif ui.get("skipped"):
         ui_line = f"\n\nDesign review skipped: {ui['skipped']}"
+    head = (f"**Build finished**: {done}/{len(tasks)} tasks done in {round_no} rounds. "
+            if result["build_ok"] else
+            f"**The build still fails** after {cycles} repair pass{'es' if cycles != 1 else ''}, so I have not deployed "
+            f"it ({done}/{len(tasks)} tasks done in {round_no} rounds). Send a message to make me try again. ")
     orch.say(
         p,
-        f"**Build finished**: {done}/{len(tasks)} tasks done in {round_no} rounds. "
-        f"Verification: **{result['status']}** ({result['summary']})."
+        head + f"Verification: **{result['status']}** ({result['summary']})."
         + ("\n\nStill failing:\n" + "\n".join(f"- {r[:200]}" for r in result["remaining"]) if result["remaining"] else "")
         + ui_line,
         kind="build",
     )
+
+
+def build_ok(checks: list[dict[str, Any]]) -> bool:
+    """The app installs, compiles, imports, boots and builds (acceptance tests are reported, not required)."""
+    build = [c for c in checks if acceptance.is_build_check(c)]
+    return bool(build) and all(c["ok"] for c in build)
+
+
+def deployable(p: Project) -> bool:
+    """False only when the last build's checks failed (older projects without the flag still deploy)."""
+    return ((p.plan or {}).get("integration") or {}).get("build_ok", True) is not False
+
+
+async def recover_failed_tasks(orch: "Orchestrator", p: Project, ws: Workspace, tasks: list[dict[str, Any]],
+                               contracts: list[str], round_no: int) -> int:
+    """One more coding attempt for tasks that failed with owned files still missing, now that the rest of the app is
+    on disk (box1 live run: 4 of 7 tasks failed, so the backend had no app/main.py and the integrator, which fixes
+    failing checks in 16-20 steps, could not write whole modules). Returns the last round number."""
+    failed = [t for t in tasks if t.get("status") == "failed" and missing_files(ws, t)]
+    if not failed:
+        return round_no
+    round_no += 1
+    for t in failed:
+        t["feedback"] = (f"Recovery attempt: earlier attempts ran out of steps before writing "
+                         f"{', '.join(missing_files(ws, t))}. The rest of the app now exists on disk and the build is "
+                         "broken until these files exist. Write the missing files first, one complete file per step.")
+        _set_task_status(orch, p, t["id"], "running")
+    ws.owners = round_owners(tasks, {t["id"]: t.get("status", "todo") for t in tasks}, {t["id"] for t in failed})
+    orch.status(p, f"Recovery round: {len(failed)} unfinished task(s) get another coding agent...")
+    try:
+        await run_round(orch, p, Stage.DEVELOP, round_no, [coder_spec(p, t, ws, contracts) for t in failed])
+    finally:
+        ws.owners = {}
+    for t in failed:
+        _set_task_status(orch, p, t["id"], "failed" if missing_files(ws, t) else "done")
+    return round_no
 
 
 async def integrate(orch: "Orchestrator", p: Project, ws: Workspace, contracts: list[str], round_no: int,

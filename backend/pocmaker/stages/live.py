@@ -28,6 +28,14 @@ async def change(orch: "Orchestrator", p: Project) -> None:
         return
     orch.set_stage(p, Stage.DEVELOP)
     await develop.run(orch, p)
+    if not develop.deployable(p):
+        # Keep the version that works: a change that breaks the build is not deployed over it.
+        running = (p.deployment or {}).get("status") == "running"
+        orch.say(p, "I couldn't get the build working with that change, so I did not deploy it."
+                 + (" The previous version is still running." if running else "")
+                 + " Send another message to make me try again.", kind="build-update")
+        orch.set_stage(p, Stage.LIVE)
+        return
     orch.set_stage(p, Stage.DEPLOY)
     await deploy.run(orch, p)
     orch.set_stage(p, Stage.LIVE)

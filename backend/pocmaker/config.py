@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     github_enabled: bool = False
     # Fix-and-verify iterations after the build (deterministic checks -> integrator agent -> checks...).
     integrate_iterations: int = 3
+    # Repair passes when the build checks still fail after integration: unfinished tasks get another coding agent,
+    # then the integrator fixes what the checks still report. A build that still fails is not deployed.
+    repair_cycles: int = 2
     # Design review rounds: screenshots -> vision model review -> UI fix agent (0 turns it off).
     ui_review_rounds: int = 2
     # Acceptance tests: a tester agent writes API tests + UI click-through flows from the brief and contracts; the
