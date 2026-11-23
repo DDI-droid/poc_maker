@@ -213,3 +213,24 @@ def test_attachment_digests_stay_within_budget(tmp_path):
                                 digest="x" * 5000) for i in range(400)]
     text = orch.attachment_digests(p, budget=160_000)
     assert len(text) <= 160_000 + 4000 and "more files (names only" in text
+
+
+async def test_retrying_by_message_clears_the_previous_error(tmp_path):
+    """box1 live run: a clarify failure says 'send a message to retry', but only /resume (which needs a brief)
+    cleared the error, so it stayed set after a successful retry."""
+    store = ProjectStore(tmp_path)
+    orch = Orchestrator(store, EventBus(), FakeLLM())
+    p = store.create("t")
+
+    async def boom(proj):
+        raise RuntimeError("model unreachable")
+
+    async def fine(proj):
+        pass
+
+    orch.run(p.id, boom)
+    await orch._tasks[p.id]
+    assert p.error and "unreachable" in p.error
+    orch.run(p.id, fine)
+    await orch._tasks[p.id]
+    assert p.error is None

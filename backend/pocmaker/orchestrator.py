@@ -211,6 +211,7 @@ class Orchestrator:
     async def _guard(self, pid: str, step: Callable[[Project], Awaitable[None]]) -> None:
         p = self._project(pid)
         p.busy = True
+        p.error = None  # a new step is the retry of whatever failed before ("send a message to retry")
         self.save(p)
         set_scope(project_id=pid, project_name=p.name, stage=p.stage.value)  # this task's cost attribution
         try:

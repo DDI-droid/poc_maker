@@ -5,6 +5,7 @@ Works against Ollama, vLLM, LM Studio and any gateway (e.g. Sutradhar) that serv
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -17,12 +18,22 @@ from typing import Any
 import httpx
 
 from . import costs
-from .config import ModelConfig, get_models
+from .config import ModelConfig, RoleModel, get_models
 
 log = logging.getLogger(__name__)
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
+
+# Transient failures worth another attempt: the connection dropped or the gateway was briefly overloaded. A read
+# timeout is not retried (the full timeout_s was already spent); 4xx other than 429 are the request's own fault.
+RETRY_STATUS = {429, 500, 502, 503, 504}
+RETRY_DELAYS = (5, 30, 90)
+
+
+def _transient(e: httpx.HTTPError) -> bool:
+    return isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError, httpx.WriteError,
+                          httpx.RemoteProtocolError, httpx.PoolTimeout))
 
 
 class LLMError(RuntimeError):
@@ -92,6 +103,12 @@ class LLM:
             )
         return self._clients[provider_name]
 
+    async def _backoff(self, call_id: str, rm: RoleModel, attempt: int, why: str) -> None:
+        delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
+        log.warning("llm retry %s %s/%s attempt %d failed (%s); retrying in %ss", call_id, rm.provider, rm.model,
+                    attempt + 1, why[:200], delay)
+        await asyncio.sleep(delay)
+
     def describe(self) -> dict[str, Any]:
         return {
             role: {"provider": r.provider, "model": r.model, "tools": r.supports_tools, "vision": r.supports_vision}
@@ -157,16 +174,30 @@ class LLM:
         }
         ledger = dict(call_id=call_id, role=role, provider=rm.provider, model=rm.model, request=request_meta,
                       started=started, messages=messages)
-        try:
-            r = await self._client(rm.provider).post("/chat/completions", json=body)
-        except httpx.HTTPError as e:
-            costs.record_call(**ledger, status="network_error", error=f"{type(e).__name__}: {e}")
-            raise LLMError(f"{rm.provider}/{rm.model} unreachable: {e}") from e
-        request_id = r.headers.get("x-request-id")
-        if r.status_code >= 400:
-            costs.record_call(**ledger, status="http_error", http_status=r.status_code, error=r.text,
-                              request_id=request_id)
-            raise LLMError(f"{rm.provider}/{rm.model} HTTP {r.status_code}: {r.text[:300]}")
+        retries = self.config.providers[rm.provider].retries
+        for attempt in range(retries + 1):
+            last = attempt == retries
+            try:
+                r = await self._client(rm.provider).post("/chat/completions", json=body)
+            except httpx.HTTPError as e:
+                # Every attempt is its own ledger row (a dropped request may still have been billed).
+                costs.record_call(**ledger, status="network_error", error=f"{type(e).__name__}: {e}")
+                if last or not _transient(e):
+                    raise LLMError(f"{rm.provider}/{rm.model} unreachable: {type(e).__name__} {e}") from e
+                await self._backoff(call_id, rm, attempt, f"{type(e).__name__} {e}")
+                ledger.update(call_id=costs.new_call_id(), started=time.time())
+                continue
+            request_id = r.headers.get("x-request-id")
+            if r.status_code >= 400:
+                costs.record_call(**ledger, status="http_error", http_status=r.status_code, error=r.text,
+                                  request_id=request_id)
+                if last or r.status_code not in RETRY_STATUS:
+                    raise LLMError(f"{rm.provider}/{rm.model} HTTP {r.status_code}: {r.text[:300]}")
+                await self._backoff(call_id, rm, attempt, f"HTTP {r.status_code}")
+                ledger.update(call_id=costs.new_call_id(), started=time.time())
+                continue
+            break
+        call_id = ledger["call_id"]
         data: Any = None
         try:
             data = r.json()

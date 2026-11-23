@@ -65,6 +65,7 @@ class Provider(BaseModel):
     base_url: str
     api_key_env: str | None = None
     timeout_s: float = 600.0
+    retries: int = 2  # extra attempts after a dropped connection or a 429/5xx (each attempt is logged and audited)
 
     @property
     def api_key(self) -> str | None:
