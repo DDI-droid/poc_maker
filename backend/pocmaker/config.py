@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     # Clone the survey's "base" repo into the workspace for adapt strategies. Off by default: small models get
     # lost in large codebases; the survey still feeds the plan as reference.
     adapt_clone: bool = False
+    # DPA connector = DPA's Bitbucket (Cloud) workspace. Only the repos listed here are ever visible to agents, even if
+    # the token can read more. Credentials come from the environment (.env), never from here: BITBUCKET_ACCESS_TOKEN
+    # (repository/workspace access token) or BITBUCKET_EMAIL + BITBUCKET_API_TOKEN (Atlassian API token with
+    # read:repository scope). Unset workspace: the dummy DPA catalog is used instead.
+    bitbucket_workspace: str | None = None
+    bitbucket_repos: str = "healthcare_poc,social_listening"
     # GitHub research (search_github / github_repo tools, GitHub as a survey source, cloning a GitHub base).
     # Off for now: not finished, and unauthenticated search hits GitHub's rate limit. POCMAKER_GITHUB_ENABLED=true.
     github_enabled: bool = False

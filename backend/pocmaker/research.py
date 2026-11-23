@@ -108,12 +108,45 @@ async def osv_vulns(name: str, ecosystem: str, version: str | None = None) -> di
                 "summaries": [(v.get("summary") or "")[:120] for v in vulns[:5]]}
 
 
+def dpa_repo_tools(connectors: list[Connector]) -> list[Tool]:
+    """Look inside DPA's repositories (any branch). Only connectors that support it answer; a repo outside the
+    connector's allowlist is refused by the connector itself."""
+
+    async def ask(method: str, a: dict[str, Any], *args: Any) -> Any:
+        errors = []
+        for c in connectors:
+            try:
+                out = await getattr(c, method)(a.get("repo", ""), *args, branch=a.get("branch") or None)
+            except Exception as e:  # NotVisible / BitbucketError: tell the agent, don't fail the round
+                errors.append(str(e))
+                continue
+            if out is not None:
+                return out
+        return "error: " + ("; ".join(errors) if errors else "no DPA repository connector is configured")
+
+    branch = {"type": "string", "description": "optional; default: the main branch, or the newest branch with code"}
+    return [
+        Tool("dpa_repo", "One DPA repository: description, language, all branches (newest first), files at the root and "
+             "the README. repo: the name from search_dpa (e.g. 'healthcare_poc').",
+             {"type": "object", "properties": {"repo": S, "branch": branch}, "required": ["repo"]},
+             lambda a: ask("details", a)),
+        Tool("dpa_list", "List a directory in a DPA repository (path relative to the repo root; '' = root).",
+             {"type": "object", "properties": {"repo": S, "path": S, "branch": branch}, "required": ["repo"]},
+             lambda a: ask("list_dir", a, a.get("path", ""))),
+        Tool("dpa_read", "Read one file from a DPA repository (first 40,000 characters).",
+             {"type": "object", "properties": {"repo": S, "path": S, "branch": branch}, "required": ["repo", "path"]},
+             lambda a: ask("read_file", a, a.get("path", ""))),
+    ]
+
+
 def research_tools(connectors: list[Connector], github: bool = False) -> list[Tool]:
     async def dpa(a: dict[str, Any]) -> Any:
         out = []
         for c in connectors:
             out += [x.model_dump() for x in await c.search(a.get("query", ""), limit=6)]
         return out or "no internal assets matched"
+
+    repo_tools = dpa_repo_tools(connectors) if any(type(c).details is not Connector.details for c in connectors) else []
 
     gh = [
         Tool("search_github", "Search GitHub repositories (open-source apps/libraries close to the idea). "
@@ -125,6 +158,7 @@ def research_tools(connectors: list[Connector], github: bool = False) -> list[To
     return [
         Tool("search_dpa", "Search DPA's internal AI platform and repositories for reusable assets.",
              obj({"query": S}), dpa),
+        *repo_tools,
         *(gh if github else []),
         Tool("search_npm", "Search npm for frontend/JS components and libraries.",
              obj({"query": S}), lambda a: npm_search(a.get("query", ""))),

@@ -26,6 +26,11 @@ reuse. Search with several different queries (short keyword queries work best), 
 and judge fit honestly. Prefer maintained, permissively licensed (MIT/Apache/BSD) work. Never invent results:
 report only what the tools returned."""
 
+DPA_REPOS = """
+DPA's own repositories come first when they fit: after search_dpa, open a match with dpa_repo (branches, files,
+README; the code may live on a feature branch, not main) and read the key files with dpa_read before judging fit.
+For a DPA repo, put its Bitbucket URL in "url" and "dpa" in "source"."""
+
 def sources(orch: "Orchestrator") -> list[str]:
     """Survey sources the agents have tools for (GitHub only when settings.github_enabled)."""
     return ["dpa", *(["github"] if orch.settings.github_enabled else []), "npm", "pypi"]
@@ -88,6 +93,7 @@ def _brief(p: Project) -> str:
 
 def _specs(orch: "Orchestrator", p: Project, angles: list[dict[str, Any]]) -> list[AgentSpec]:
     tools = research_tools(orch.connectors, github=orch.settings.github_enabled)
+    system = RESEARCHER + (DPA_REPOS if any(t.name == "dpa_repo" for t in tools) else "")
     hint = findings_hint(sources(orch))
     specs = []
     for a in angles[:5]:
@@ -97,7 +103,7 @@ def _specs(orch: "Orchestrator", p: Project, angles: list[dict[str, Any]]) -> li
             f"Suggested queries: {a.get('queries', [])}\nPreferred sources: {a.get('sources', [])}\n\n"
             "Find the best 3-6 candidates for this angle and call finish."
         )
-        specs.append(AgentSpec(name=f"survey:{name}", role="researcher", system=RESEARCHER, task=task,
+        specs.append(AgentSpec(name=f"survey:{name}", role="researcher", system=system, task=task,
                                tools=tools, max_steps=6, result_hint=hint))
     return specs
 

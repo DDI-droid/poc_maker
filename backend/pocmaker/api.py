@@ -63,7 +63,8 @@ async def health():
     llm: LLM = state["llm"]
     from . import sandbox
 
-    return {"ok": True, "roles": llm.describe(), "providers": await llm.health(), "sandbox": sandbox.describe()}
+    return {"ok": True, "roles": llm.describe(), "providers": await llm.health(), "sandbox": sandbox.describe(),
+            "connectors": [c.describe() for c in orch().connectors]}
 
 
 @app.get("/api/projects")
