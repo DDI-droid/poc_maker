@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { api } from "../api";
-import type { Attachment, Message, Project } from "../types";
+import type { Attachment, Author, Message, Project } from "../types";
 import { Markdown } from "./Markdown";
 import { QuestionCard } from "./Notifications";
 
@@ -20,10 +20,14 @@ function AttachmentChip({ a, pid }: { a: Attachment; pid: string }) {
 
 function Bubble({ m, project, onQuick, last }: { m: Message; project: Project; onQuick: (t: string) => void; last: boolean }) {
   const atts = project.attachments.filter((a) => m.attachments.includes(a.id));
+  const author = m.role === "user" ? (m.meta.author as Author | undefined) : undefined;  // shared POCs: who said it
   return (
     <div className={`bubble ${m.role} ${m.meta.error ? "error" : ""}`}>
       {m.role === "assistant" && <div className="avatar">◆</div>}
       <div className="bubble-body">
+        {author && (
+          <div className={`author ${author.kind}`}>{author.kind === "agent" ? "🤖 " : ""}{author.name}</div>
+        )}
         <Markdown text={m.content} />
         {atts.length > 0 && <div className="atts">{atts.map((a) => <AttachmentChip key={a.id} a={a} pid={project.id} />)}</div>}
         {m.meta.kind === "clarify" && last && m.meta.questions && (

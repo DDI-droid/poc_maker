@@ -1,11 +1,43 @@
-import type { Project, ProjectSummary, Question } from "./types";
+import type { AgentToken, AuthState, Member, Project, ProjectSummary, Question } from "./types";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Fired when the session ended (401): the app shows the login screen. */
+export const onUnauthorized = new EventTarget();
 
 async function j<T>(res: Response): Promise<T> {
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  if (!res.ok) {
+    let detail = await res.text();
+    try { detail = JSON.parse(detail).detail ?? detail; } catch { /* plain text */ }
+    if (res.status === 401) onUnauthorized.dispatchEvent(new Event("401"));
+    throw new ApiError(res.status, String(detail));
+  }
   return res.json() as Promise<T>;
 }
 
+const json = (method: string, body?: unknown): RequestInit => ({
+  method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+});
+
 export const api = {
+  // login and collaboration
+  me: () => fetch("/api/auth/me").then(j<AuthState>),
+  login: (email: string, password: string) => fetch("/api/auth/login", json("POST", { email, password })).then(j<any>),
+  register: (email: string, name: string, password: string) =>
+    fetch("/api/auth/register", json("POST", { email, name, password })).then(j<any>),
+  logout: () => fetch("/api/auth/logout", json("POST")).then(j<any>),
+  members: (id: string) => fetch(`/api/projects/${id}/members`).then(j<Member[]>),
+  addMember: (id: string, email: string) => fetch(`/api/projects/${id}/members`, json("POST", { email })).then(j<Member[]>),
+  removeMember: (id: string, uid: string) => fetch(`/api/projects/${id}/members/${uid}`, json("DELETE")).then(j<Member[]>),
+  myAgents: () => fetch("/api/me/agents").then(j<AgentToken[]>),
+  addMyAgent: (name: string) => fetch("/api/me/agents", json("POST", { name })).then(j<AgentToken & { token: string }>),
+  removeMyAgent: (tid: string) => fetch(`/api/me/agents/${tid}`, json("DELETE")).then(j<any>),
   health: () => fetch("/api/health").then(j<any>),
   list: () => fetch("/api/projects").then(j<ProjectSummary[]>),
   create: (name?: string) =>
