@@ -8,7 +8,7 @@ export type DictationPhase = "idle" | "starting" | "recording" | "transcribing";
 
 /** Why this page can't record, or null when it can. */
 export function recordingUnsupported(): string | null {
-  if (!window.isSecureContext) return "Voice input needs a secure page: open POC Maker over https or on localhost.";
+  if (!window.isSecureContext) return "Voice input needs a secure page: open PoC Studio over https or on localhost.";
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     return "This browser can't record audio.";
   }
@@ -95,7 +95,7 @@ export function useDictation(onText: (text: string) => void) {
         setError(e.message || `Transcription failed (HTTP ${e.status}).`);
         setCanRetry(e.status >= 500 && e.status !== 501);
       } else {
-        setError("Couldn't reach POC Maker to transcribe. Check the connection and retry.");
+        setError("Couldn't reach PoC Studio to transcribe. Check the connection and retry.");
         setCanRetry(true);
       }
     } finally {

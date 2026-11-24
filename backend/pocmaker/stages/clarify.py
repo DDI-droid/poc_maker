@@ -14,7 +14,7 @@ from ..domain import Brief, Project, Stage
 if TYPE_CHECKING:
     from ..orchestrator import Orchestrator
 
-SYSTEM = """You are the orchestrator of POC Maker, which turns an idea into a working, good-looking, deployed
+SYSTEM = """You are the orchestrator of PoC Studio, which turns an idea into a working, good-looking, deployed
 proof-of-concept with as little back-and-forth as possible.
 
 Read the conversation and the user's attachments (digests of their images, videos, PDFs, documents, slides).

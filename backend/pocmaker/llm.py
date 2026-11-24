@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 # Voice input: speech-to-text through the provider's OpenAI-compatible /audio/transcriptions endpoint.
 TRANSCRIBE_ROLE = "transcribe"
-TRANSCRIBE_PROMPT = "POC Maker chat: product ideas, features, change requests; may mix Hindi and English."
+TRANSCRIBE_PROMPT = "PoC Studio chat: product ideas, features, change requests; may mix Hindi and English."
 # The endpoint picks the decoder from the file name, so a name without a known extension gets one from the mime type.
 AUDIO_EXT = {"audio/webm": ".webm", "video/webm": ".webm", "audio/ogg": ".ogg", "audio/mp4": ".mp4",
              "audio/x-m4a": ".m4a", "audio/m4a": ".m4a", "audio/mpeg": ".mp3", "audio/wav": ".wav",

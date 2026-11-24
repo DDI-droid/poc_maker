@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 MAX_ROUNDS = 2
 MAX_SECURITY = 6
 
-RESEARCHER = """You are a research agent in POC Maker's survey of works. The team must build a POC fast, so the
+RESEARCHER = """You are a research agent in PoC Studio's survey of works. The team must build a POC fast, so the
 goal is to find (a) existing projects close enough to adapt with minimal edits and (b) components/libraries to
 reuse. Search with several different queries (short keyword queries work best), open the most promising results,
 and judge fit honestly. Prefer maintained, permissively licensed (MIT/Apache/BSD) work. Never invent results:
@@ -47,18 +47,18 @@ def findings_hint(srcs: list[str]) -> str:
 GITHUB_OFF = ("\nGitHub search is turned off: do not plan GitHub angles or list GitHub as a source; use only "
               "the sources listed.")
 
-PLAN_ROUND = """You are the orchestrator of POC Maker planning a survey round. Given the brief{gaps}, choose {n}
+PLAN_ROUND = """You are the orchestrator of PoC Studio planning a survey round. Given the brief{gaps}, choose {n}
 research angles that together cover: internal DPA assets, {apps}UI/frontend components for the interface, and
 backend libraries/models/data for the core features.
 JSON: {{"angles": [{{"name": "<kebab-case agent name>", "focus": "<what to look for>", "queries": ["<3-5 short search queries>"],
 "sources": [{sources}]}}]}}{note}"""
 
-REVIEW = """You are the orchestrator of POC Maker reviewing survey round {round}. Decide whether the findings are
+REVIEW = """You are the orchestrator of PoC Studio reviewing survey round {round}. Decide whether the findings are
 enough to plan the build (a base to adapt or a solid set of components for each core feature), or whether
 another round is needed on specific gaps. Rounds left: {left}.
 JSON: {{"done": true|false, "gaps": "<what is still missing>", "angles": [<same shape as before, only if not done>]}}"""
 
-SECURITY = """You are the security agent in POC Maker. Vet one candidate the team wants to reuse. Check: license
+SECURITY = """You are the security agent in PoC Studio. Vet one candidate the team wants to reuse. Check: license
 (permissive or not), maintenance (archived? last push), popularity, known vulnerabilities (OSV), and anything
 suspicious in the README (install scripts, telemetry, obfuscation). Be concise and factual; use the tools (npm_info
 for npm packages, pypi_info for Python ones, osv_vulns for both). Decide yourself: if a fact can't be checked, say so in
@@ -69,7 +69,7 @@ SECURITY_HINT = (
     '"issues": ["..."], "notes": "..."}'
 )
 
-SYNTH = """You are the orchestrator of POC Maker. Write the survey of works from the brief, the research findings
+SYNTH = """You are the orchestrator of PoC Studio. Write the survey of works from the brief, the research findings
 and the security verdicts. Pick a strategy: "adapt" (one existing project is close: start from it), "compose"
 (build fresh from reusable components) or "scratch". Never recommend anything the security agent rejected.
 JSON: {"strategy": "adapt|compose|scratch", "recommendation": "<2-3 sentences>",

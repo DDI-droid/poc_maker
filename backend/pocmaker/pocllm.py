@@ -1,6 +1,6 @@
 """Which model a generated POC's own AI features use, chosen by the user in chat.
 
-When the plan gives the POC AI features (it needs LLM_API_KEY), POC Maker asks in chat, step by step:
+When the plan gives the POC AI features (it needs LLM_API_KEY), PoC Studio asks in chat, step by step:
 1. provider: DPA's Sutradhar (on-prem), OpenAI, or another OpenAI-compatible endpoint (then its base URL);
 2. model: options from the provider's live /models list when it answers, else its default;
 3. key: a masked key field in the chat (stored like every POC key, outside the project, never as message text).
@@ -8,7 +8,7 @@ When the plan gives the POC AI features (it needs LLM_API_KEY), POC Maker asks i
 
 The choice lands in Project.poc_llm and becomes the POC's LLM_BASE_URL / LLM_MODEL (see deploy._app_env). Questions
 are non-blocking: the build goes on (the POC reads the settings at runtime), and an answer that arrives after the
-POC is live restarts it with the new settings. POC Maker's own provider keys are never used.
+POC is live restarts it with the new settings. PoC Studio's own provider keys are never used.
 """
 
 from __future__ import annotations

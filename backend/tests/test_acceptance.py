@@ -113,12 +113,12 @@ def _poc(tmp_path: Path, total_field: str) -> Workspace:
     (ws.root / "data/db.json").write_text("[]", encoding="utf-8")
     (ws.root / "tests/acceptance").mkdir(parents=True)
     (ws.root / acceptance.API_TESTS).write_text(API_TEST, encoding="utf-8")
-    ws.ro_binds = [Path(sys.executable).parent.parent]  # POC Maker's venv stands in for the POC's (sandbox: read-only)
+    ws.ro_binds = [Path(sys.executable).parent.parent]  # PoC Studio's venv stands in for the POC's (sandbox: read-only)
     return ws
 
 
 async def test_api_tests_catch_a_field_name_mismatch_and_never_touch_real_data(tmp_path, monkeypatch):
-    monkeypatch.setattr(acceptance, "venv_python", lambda root: Path(sys.executable))  # POC Maker's venv has fastapi
+    monkeypatch.setattr(acceptance, "venv_python", lambda root: Path(sys.executable))  # PoC Studio's venv has fastapi
     bad = await acceptance.api_check(_poc(tmp_path / "bad", "total"))  # the coder guessed "total"
     assert bad["ok"] is False and "grand_total" in bad["output"] and "1 failed" in bad["output"]
     ws = _poc(tmp_path / "good", "grand_total")

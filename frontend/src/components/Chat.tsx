@@ -55,7 +55,7 @@ function when(ts: number): string {
 type Legacy = { owner?: string | null; ownerName: string | null };
 
 function speaker(m: Message, me: User | null, legacy: Legacy): { key: string; name: string; kind: "bot" | "agent" | "person" } {
-  if (m.role === "assistant") return { key: "bot", name: "POC Maker", kind: "bot" };
+  if (m.role === "assistant") return { key: "bot", name: "PoC Studio", kind: "bot" };
   const a = m.meta.author as Author | undefined;  // shared POCs: a colleague, or their agent
   if (a) return { key: `${a.kind}:${a.id}:${a.name}`, name: a.name, kind: a.kind === "agent" ? "agent" : "person" };
   if (!me) return { key: "me", name: "You", kind: "person" };  // login is off: everything is yours

@@ -1,1 +1,1 @@
-"""POC Maker backend."""
+"""PoC Studio backend."""

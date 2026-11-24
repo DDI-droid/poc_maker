@@ -19,7 +19,7 @@ no retry on dropped model connections; clarify offered stacks/models the build c
 their steps reading and pip-installing, looped on repeated reads up to a 468k-token context, and couldn't count a
 folder as written; no `requirements.txt` owner (backend never installed); broken builds and failed deploys shown as
 live; Docker images shipped agents' test databases (`**/` patterns); security agents asked the user for npm data;
-the POC Maker chat blanked the page in current Chrome after a new message.
+the PoC Studio chat blanked the page in current Chrome after a new message.
 
 Added: self-repair passes before deploy (a build that still fails is not deployed); every change request planned into
 parallel tasks with contract updates; POC model choice in chat (Sutradhar / OpenAI / other, then model, then key);
@@ -59,7 +59,7 @@ publishing (repo + main, change branch + PR, merge from chat); login and sharing
 
 | Finding | Fix | Test |
 |---|---|---|
-| POC Maker's own provider keys (from `.env`, loaded into `os.environ`) reached agent shell commands, build checks, the design-review server and process-mode installs | `sandbox.clean_env`: allowlisted variables only, credential-like names and models.yaml key names dropped; proxies and CA bundles kept | `test_review_fixes.py` (key isolation) |
+| PoC Studio's own provider keys (from `.env`, loaded into `os.environ`) reached agent shell commands, build checks, the design-review server and process-mode installs | `sandbox.clean_env`: allowlisted variables only, credential-like names and models.yaml key names dropped; proxies and CA bundles kept | `test_review_fixes.py` (key isolation) |
 | Docker deploy put user keys on the `docker run` command line (`ps`-readable) | temporary 0600 `--env-file` | `test_docker_env_file_is_private_and_removed` |
 | A key saved while a redeploy was running was never applied | non-message steps queue behind the running step (`Orchestrator._queued`) | `test_step_requested_while_busy...`, `test_keys_saved_during_a_redeploy...` |
 | Nested zips multiplied the zip-bomb limits | one upload-wide file/byte budget | `test_nested_zips_draw_from_one_upload_budget` |
@@ -78,7 +78,7 @@ publishing (repo + main, change branch + PR, merge from chat); login and sharing
 |---|---|---|
 | 1 | No feature testing | **Done (offline).** Tester agent writes API tests + UI click-through flows from the brief, acceptance criteria, contracts and user files; they run on a throwaway copy; the integrator fixes the app and can't edit tests (snapshot restored before each run); disputed tests go back to the tester. `acceptance.py`, `test_acceptance.py` (incl. a real pytest run catching a `total`/`grand_total` mismatch and a real Playwright run catching a 500 and a missing button). |
 | 2 | Cross-agent contracts | **Done (offline).** Planner writes contracts (entities, API, module signatures, UI actions); a fallback call generates them if missing; `CONTRACTS.md` is read-only for coders and in every coder/integrator/tester prompt. |
-| 3 | Key flow end to end | **Offline end to end**: API → orchestrator → deploy, two keys saved during a redeploy both reach the POC, POC Maker's key never does. Still to do: one live run through the UI. |
+| 3 | Key flow end to end | **Offline end to end**: API → orchestrator → deploy, two keys saved during a redeploy both reach the POC, PoC Studio's key never does. Still to do: one live run through the UI. |
 | 4 | Agent shell commands unsandboxed | **Done on Linux/WSL with bubblewrap** (`sandbox.py`): read-only system, hidden home/repo/data/Windows profiles, writable workspace only, private package cache, own PID namespace. Windows/macOS: clean environment only. Inside its workspace an agent can still write files it doesn't own via the shell; the acceptance tests are protected by the snapshot. |
 | 5 | Coding agents run without reasoning | **Not done.** Needs the agent loop on the Responses API; should be verified with a live key before switching. |
 | 6 | DPA connector dummy, Sutradhar unconfigured, GitHub research unfinished | **Not done.** Needs the DPA API, Sutradhar credentials and a decision on GitHub research. |

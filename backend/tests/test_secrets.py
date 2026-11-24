@@ -1,4 +1,4 @@
-"""POC keys: asked from the user per project, stored outside the project, never POC Maker's own key."""
+"""POC keys: asked from the user per project, stored outside the project, never PoC Studio's own key."""
 
 import asyncio
 import json
@@ -19,7 +19,7 @@ MAKER_KEY = "sk-pocmaker-own-key-should-never-leak"
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("POCMAKER_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("OPENAI_API_KEY", MAKER_KEY)  # POC Maker's own key, as in the repo's .env
+    monkeypatch.setenv("OPENAI_API_KEY", MAKER_KEY)  # PoC Studio's own key, as in the repo's .env
     config.get_settings.cache_clear()
     from pocmaker import api
 
@@ -84,7 +84,7 @@ def test_poc_env_has_only_the_users_key_never_pocmakers(client, monkeypatch, tmp
     env = deploy._app_env(p)
     assert env["LLM_API_KEY"] == USER_KEY and MAKER_KEY not in env.values()
 
-    # The no-Docker runner must not inherit POC Maker's environment either.
+    # The no-Docker runner must not inherit PoC Studio's environment either.
     captured = {}
 
     async def fake_shell(cmd, cwd=None, env=None, **kw):
@@ -118,7 +118,7 @@ def test_scan_finds_keys_the_plan_missed(tmp_path):
 
 def test_keys_saved_during_a_redeploy_all_reach_the_running_poc(tmp_path, monkeypatch):
     """End to end through the API: the user saves key A (the live POC restarts) and, while that restart is still
-    deploying, key B. The POC must end up running with both, never with POC Maker's own key."""
+    deploying, key B. The POC must end up running with both, never with PoC Studio's own key."""
     import time
     from types import SimpleNamespace as NS
 

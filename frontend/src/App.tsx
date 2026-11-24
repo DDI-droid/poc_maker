@@ -79,7 +79,7 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
   };
   const removeChannel = async (id: string, name: string) => {
     if (!window.confirm(`Delete #${name}?\n\nThis stops its build and its running app, and removes its chat and files `
-      + "from POC Maker. Its Bitbucket repo, if it has one, is kept.")) return;
+      + "from PoC Studio. Its Bitbucket repo, if it has one, is kept.")) return;
     try {
       await api.remove(id);
     } catch (e) {
@@ -118,14 +118,14 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
   return (
     <div className={`app ${navOpen ? "nav-open" : ""} ${navCollapsed ? "nav-collapsed" : ""}`}>
       <nav className="rail" aria-label="Workspaces">
-        <div className="rail-icon rail-home on" title="POC Maker · DPA workspace">◆</div>
+        <div className="rail-icon rail-home on" title="PoC Studio · DPA workspace">◆</div>
         <div className="rail-sep" />
         <button className="rail-icon rail-add" onClick={create} title="New channel (a new POC)">＋</button>
       </nav>
       <aside className="nav">
         <div className="ws">
           <div className="ws-text">
-            <div className="brand">POC Maker</div>
+            <div className="brand">PoC Studio</div>
             <div className="ws-sub">DPA workspace</div>
           </div>
         </div>
@@ -228,7 +228,7 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
           {navHandle}
           <div className="hero">
             <div className="hero-mark">◆</div>
-            <h1>POC Maker</h1>
+            <h1>PoC Studio</h1>
             <p>From an idea, sketch or deck to a working, deployed proof-of-concept. Each POC is a channel: your team and
               their agents work in it together, and every request is planned and built by parallel agents.</p>
             <button className="new big" onClick={create}>＋ New channel</button>

@@ -112,7 +112,7 @@ async def test_sandboxed_commands_can_only_touch_their_workspace(monkeypatch, tm
     assert (ws_root / "mine.txt").read_text().strip() == "ok"   # its own workspace: writable
     assert "user-key" not in out                                  # other projects' stored keys: hidden
     assert "No such file" in out.split("\n")[3]                   # other projects' code: hidden
-    assert "No such file" in out.split("\n")[4]                   # POC Maker's own repo (its .env): hidden
+    assert "No such file" in out.split("\n")[4]                   # PoC Studio's own repo (its .env): hidden
     lines = out.split("\n")
     assert any("Read-only file system" in l or "Permission denied" in l for l in lines)  # system: read-only
     pids = int(next(l for l in lines if l.startswith("pids=")).split("=")[1])

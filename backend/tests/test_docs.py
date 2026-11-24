@@ -1,4 +1,4 @@
-"""Once a POC is live, POC Maker offers documentation in chat and writes a user guide (with screenshots of the running app)
+"""Once a POC is live, PoC Studio offers documentation in chat and writes a user guide (with screenshots of the running app)
 and/or a technical how-it-works into the POC's docs/ folder, with a safe HTML rendering."""
 
 import asyncio

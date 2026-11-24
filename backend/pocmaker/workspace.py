@@ -102,7 +102,7 @@ class Workspace:
     async def run(self, cmd: str, timeout: float = 180) -> str:
         if BLOCKED_CMD.search(cmd):
             return "error: command blocked by the workspace policy"
-        # Never os.environ: it holds POC Maker's own provider keys (loaded from .env). On Linux with bubblewrap the
+        # Never os.environ: it holds PoC Studio's own provider keys (loaded from .env). On Linux with bubblewrap the
         # command also runs in a filesystem sandbox where only this workspace is writable.
         env = clean_env({"CI": "1", "npm_config_yes": "true"})
         try:

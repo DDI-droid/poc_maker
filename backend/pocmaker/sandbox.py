@@ -2,13 +2,13 @@
 
 Two layers:
 
-1. Environment (everywhere). POC Maker's own provider keys (OPENAI_API_KEY, SUTRADHAR_API_KEY, ... loaded from its
+1. Environment (everywhere). PoC Studio's own provider keys (OPENAI_API_KEY, SUTRADHAR_API_KEY, ... loaded from its
    .env into os.environ) must never reach code an agent wrote or a command an agent chose. `clean_env` builds a child
    environment from an allowlist of harmless variables (paths, locale, proxies, CA bundles, tool caches) and drops
    anything that looks like a credential, plus every variable models.yaml names as a provider key.
 
 2. Filesystem and processes (Linux/WSL with bubblewrap). `wrap` runs the command in a bwrap sandbox: the system is
-   read-only; the home directory, POC Maker's repo (its .env), the data dir (other projects, stored user keys) and,
+   read-only; the home directory, PoC Studio's repo (its .env), the data dir (other projects, stored user keys) and,
    on WSL, the Windows user profiles are hidden; only the POC's workspace and the package caches are writable;
    toolchains (uv, nvm, ...) stay readable. New PID/IPC/UTS namespaces; the network stays on (installs need it).
    POCMAKER_SANDBOX=auto (default: bwrap when it works, else environment only), bwrap (required: refuse to run
@@ -28,7 +28,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-# Home-relative toolchain dirs agents' commands need (read-only: uv's Python builds also back POC Maker's own venv).
+# Home-relative toolchain dirs agents' commands need (read-only: uv's Python builds also back PoC Studio's own venv).
 TOOL_DIRS = (".local/bin", ".local/share/uv", ".nvm", ".cargo/bin", ".bun", ".deno", ".volta", ".local/share/pnpm")
 # Cache env vars inside the sandbox -> sub-dirs of <data_dir>/sandbox-cache.
 CACHE_ENV = {"UV_CACHE_DIR": "uv", "npm_config_cache": "npm", "PIP_CACHE_DIR": "pip", "XDG_CACHE_HOME": "xdg"}
@@ -57,7 +57,7 @@ SECRETISH = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|SESSION|P
 
 
 def provider_key_vars() -> set[str]:
-    """Env var names models.yaml uses for POC Maker's own provider keys."""
+    """Env var names models.yaml uses for PoC Studio's own provider keys."""
     try:
         from .config import get_models
 
@@ -68,14 +68,14 @@ def provider_key_vars() -> set[str]:
 
 
 def _own_venv_bin() -> Path | None:
-    """POC Maker's own virtualenv bin dir (`uv run` puts it first on PATH), or None outside a venv."""
+    """PoC Studio's own virtualenv bin dir (`uv run` puts it first on PATH), or None outside a venv."""
     if sys.prefix == sys.base_prefix:
         return None
     return Path(sys.prefix).resolve() / ("Scripts" if os.name == "nt" else "bin")
 
 
 def _child_path(path: str) -> str:
-    """PATH without POC Maker's own venv: an agent's `pip install` or `python` must never reach POC Maker's
+    """PATH without PoC Studio's own venv: an agent's `pip install` or `python` must never reach PoC Studio's
     environment (VIRTUAL_ENV is already dropped; this removes the PATH entry that would still win)."""
     own = _own_venv_bin()
     if own is None:
@@ -92,7 +92,7 @@ def _child_path(path: str) -> str:
 
 
 def clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """A child-process environment without POC Maker's keys or anything credential-like.
+    """A child-process environment without PoC Studio's keys or anything credential-like.
 
     `extra` is applied last and is trusted (e.g. the keys the user supplied for this POC, or CI=1)."""
     drop = provider_key_vars()
@@ -178,7 +178,7 @@ def tool_dirs(path: str | None = None) -> list[Path]:
     The fixed TOOL_DIRS cover the usual installers. Toolchains installed elsewhere in home (e.g. Node unpacked in
     ~/.local/opt and linked from ~/.local/bin) are found from PATH: every PATH entry under home, plus the install
     prefix of each symlinked executable in it whose target is `<prefix>/bin/<tool>` elsewhere in home. Home itself,
-    POC Maker's repo and the data dir are never exposed this way."""
+    PoC Studio's repo and the data dir are never exposed this way."""
     from .config import REPO_DIR
 
     home = Path.home().resolve()
@@ -212,7 +212,7 @@ def tool_dirs(path: str | None = None) -> list[Path]:
 
 def wrap(argv: list[str], root: Path, *, ro: list[Path] | None = None, die_with_parent: bool = True) -> list[str]:
     """`argv` inside a bwrap sandbox whose only writable project path is `root` (plus read-only `ro` paths);
-    unchanged without a sandbox. The command dies with bwrap and with POC Maker (no orphans)."""
+    unchanged without a sandbox. The command dies with bwrap and with PoC Studio (no orphans)."""
     bw = bwrap()
     if not bw:
         if _settings().sandbox == "bwrap":
@@ -227,8 +227,8 @@ def wrap(argv: list[str], root: Path, *, ro: list[Path] | None = None, die_with_
         args += ["--tmpfs", str(h)]
     for p in tool_dirs():
         args += ["--ro-bind", str(p), str(p)]
-    # Package caches of their own (shared by POCs, never POC Maker's ~/.cache): a poisoned wheel or tarball can't
-    # reach POC Maker's own installs.
+    # Package caches of their own (shared by POCs, never PoC Studio's ~/.cache): a poisoned wheel or tarball can't
+    # reach PoC Studio's own installs.
     cache = Path(_settings().data_dir).resolve() / "sandbox-cache"
     cache.mkdir(parents=True, exist_ok=True)
     args += ["--bind", str(cache), str(cache)]

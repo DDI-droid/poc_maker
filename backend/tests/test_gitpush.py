@@ -83,7 +83,7 @@ async def test_each_change_goes_to_a_branch_with_a_pull_request_then_merges_on_r
     branch = "change/1-add-a-vendor-filter"
     assert files_on(remote, branch) >= {"app/main.py"}
     log = subprocess.run(["git", f"--git-dir={remote}", "log", "--format=%s", branch], capture_output=True, text=True).stdout
-    assert log.splitlines() == ["POC Maker: Add a vendor filter", "POC Maker: first live build of Invoice Tracker"]
+    assert log.splitlines() == ["PoC Studio: Add a vendor filter", "PoC Studio: first live build of Invoice Tracker"]
     pr = next(c for c in calls if c[1].endswith("/pullrequests"))
     assert pr[2]["source"] == {"branch": {"name": branch}} and pr[2]["destination"] == {"branch": {"name": "main"}}
     q = next(q for q in p.questions if q.topic == "git-merge")

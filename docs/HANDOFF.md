@@ -1,6 +1,6 @@
-# POC Maker: handoff (start here)
+# PoC Studio: handoff (start here)
 
-POC Maker turns an idea (text, sketches, PDFs, decks, spreadsheets, zips) into a working, deployed proof-of-concept:
+PoC Studio turns an idea (text, sketches, PDFs, decks, spreadsheets, zips) into a working, deployed proof-of-concept:
 Clarify (chat) → Survey (parallel research agents, DPA's Bitbucket, security vetting) → Plan (tasks, binding contracts,
 acceptance criteria) → Develop (parallel coding agents, acceptance tests, integrator, self-repair, design review) →
 Deploy (Docker) → Live (change requests, docs, Bitbucket). Agent freeze for DAPL: end of day 24 Nov 2026.
@@ -36,7 +36,7 @@ Do these in order. No passwords or private keys belong in this file or in git: a
 
 **About box1.** Ubuntu 22.04, 12 cores, 31 GB RAM, Docker, bubblewrap, uv, Node 24 (in `~/.local`), `gh` (logged in as
 DDI-droid, so `git pull`/`push` work in the clone). It is a **shared account** (`dpa-ai`): other work runs there too
-(the CyberGym benchmark: `cge-*` containers, `~/cybergym*`, `~/Documents/Anshul/cybergym-*`). Touch only POC Maker's
+(the CyberGym benchmark: `cge-*` containers, `~/cybergym*`, `~/Documents/Anshul/cybergym-*`). Touch only PoC Studio's
 things: containers named `pocmaker-*`, `~/Documents/Anshul/poc_maker`, `~/pocmaker-run`. Non-interactive SSH misses
 some PATH entries: start commands with `export PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH`. Commits made
 in the box1 clone use a repo-local identity (DDI-droid's no-reply address); set your own there if you commit as yourself.
@@ -100,7 +100,7 @@ Tests: `cd backend && uv run pytest` (113 pass on box1; on Windows 3 skip: bubbl
 - **Change requests** (from anyone on the POC or their agent) are planned into parallel tasks every time; new routes
   and fields join the binding contracts; the chat shows a "Change plan".
 - **POC's own AI**: when a POC uses a model, the chat asks provider (DPA Sutradhar / OpenAI / other) → model → key
-  (masked field; keys never in chat). POCs never get POC Maker's keys.
+  (masked field; keys never in chat). POCs never get PoC Studio's keys.
 - **Login + shared POCs**: owner + members, People panel, **Add my agent** tokens (a person's own agent can read the
   thread and post as "<name>'s agent"), authors shown in chat.
 - **Documentation**: after the first deploy the chat offers a user guide (from screenshots of the running app) and/or
@@ -152,5 +152,5 @@ reading both repos and publishing (repo → main → change branch → PR → me
 ## Security notes
 
 - The OpenAI and Bitbucket tokens were pasted in a chat: **rotate both after the demo** and update box1's `.env`.
-- Agent commands run in bubblewrap (read-only system, hidden home/repo/data, writable workspace only); POC Maker's own
+- Agent commands run in bubblewrap (read-only system, hidden home/repo/data, writable workspace only); PoC Studio's own
   keys never reach agents or POCs; Bitbucket tokens go only in a per-push HTTP header.

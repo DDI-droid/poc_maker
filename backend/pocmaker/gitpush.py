@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 EXCLUDE = ["node_modules/", ".venv/", "venv/", "dist/", "build/", "__pycache__/", "*.pyc", ".pytest_cache/", "pydeps/",
            "*.db", "*.db-journal", "*.db-wal", "*.db-shm", "*.sqlite", "*.sqlite3", "*.log", ".smoke.log",
            "data/uploads/", ".env", ".env.*", "frontend/node_modules/", "frontend/dist/"]
-AUTHOR = ["-c", "user.name=POC Maker", "-c", "user.email=pocmaker@noreply.invalid"]
+AUTHOR = ["-c", "user.name=PoC Studio", "-c", "user.email=pocmaker@noreply.invalid"]
 
 
 def _settings():
@@ -187,7 +187,7 @@ class Publisher:
         else:
             project, note = None, ""
         url = await self._create_repo(slug, project)
-        await asyncio.to_thread(self._commit, f"POC Maker: first live build of {self.p.name}")
+        await asyncio.to_thread(self._commit, f"PoC Studio: first live build of {self.p.name}")
         await asyncio.to_thread(self.git, "push", "-q", self.remote_url(slug), "HEAD:refs/heads/main", auth=True)
         repo = {"provider": "bitbucket", "workspace": self.workspace, "slug": slug, "url": url, "project": project,
                 "changes": 0, "prs": [], "note": note}
@@ -203,7 +203,7 @@ class Publisher:
         # The new branch starts from the last published state; the working tree already holds the change.
         await asyncio.to_thread(self.git, "branch", "-f", branch, "HEAD")
         await asyncio.to_thread(self.git, "symbolic-ref", "HEAD", f"refs/heads/{branch}")
-        if not await asyncio.to_thread(self._commit, f"POC Maker: {title}"):
+        if not await asyncio.to_thread(self._commit, f"PoC Studio: {title}"):
             return None
         await asyncio.to_thread(self.git, "push", "-q", self.remote_url(slug), f"HEAD:refs/heads/{branch}", auth=True)
         pr = await self._open_pr(slug, branch, title, summary)

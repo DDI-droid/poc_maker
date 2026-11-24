@@ -36,7 +36,7 @@ async def lifespan(app: FastAPI):
     await llm.aclose()
 
 
-app = FastAPI(title="POC Maker", lifespan=lifespan)
+app = FastAPI(title="PoC Studio", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
 

@@ -1,4 +1,4 @@
-"""When the build checks fail, POC Maker repairs the build itself before deploying (box1 live run: 4 of 7 tasks ran
+"""When the build checks fail, PoC Studio repairs the build itself before deploying (box1 live run: 4 of 7 tasks ran
 out of steps, the backend had no app/main.py, and the broken build was deployed anyway)."""
 
 import asyncio

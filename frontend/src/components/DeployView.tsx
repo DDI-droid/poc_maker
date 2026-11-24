@@ -10,7 +10,7 @@ function KeysPanel({ project }: { project: Project }) {
     <div className="kv keys">
       <div className="kv-k">Keys this POC needs</div>
       <p className="muted small">Your own keys for this POC only. Stored on this machine, never shown again, never sent
-        to the build agents; POC Maker never uses its own keys for the apps it builds. Saving a key restarts the POC with it.</p>
+        to the build agents; PoC Studio never uses its own keys for the apps it builds. Saving a key restarts the POC with it.</p>
       {keys.map((k) => (
         <div className="key-row" key={k.name}>
           <div className="key-head">

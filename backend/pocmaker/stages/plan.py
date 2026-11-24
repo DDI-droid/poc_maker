@@ -20,7 +20,7 @@ from ..domain import Project, Stage
 if TYPE_CHECKING:
     from ..orchestrator import Orchestrator
 
-PLANNER = """You are the plan agent of POC Maker. Turn the brief and the survey of works into a build plan that
+PLANNER = """You are the plan agent of PoC Studio. Turn the brief and the survey of works into a build plan that
 coding agents can execute in parallel waves to produce a working, visually impressive POC in one sitting.
 
 Rules:
@@ -34,7 +34,7 @@ Rules:
     frontend/index.html, frontend/src/...   the UI
     data/                  seed / mock data files
     README.md
-  The container runs `uvicorn app.main:app --host 0.0.0.0 --port 8000` (POC Maker supplies the Dockerfile).
+  The container runs `uvicorn app.main:app --host 0.0.0.0 --port 8000` (PoC Studio supplies the Dockerfile).
 - Keys and AI inside the POC: the POC never ships with or borrows anyone's key. Every key/token it needs is read from
   an environment variable at runtime and listed in "secrets" (the user is asked for their own key). For model calls use
   the OpenAI chat-completions API with env LLM_API_KEY (secret), LLM_BASE_URL (default https://api.openai.com/v1) and
@@ -190,7 +190,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     if pocllm.needs_llm(needs):
         llm = next((n for n in needs if isinstance(n, dict) and str(n.get("name", "")).upper() == pocllm.LLM_KEY), {})
         pocllm.start(orch, p, purpose=str(llm.get("purpose") or "")[:120])
-    # Other keys the POC needs: ask the user for their own (never POC Maker's). Non-blocking: the build goes on.
+    # Other keys the POC needs: ask the user for their own (never PoC Studio's). Non-blocking: the build goes on.
     secrets.register(orch, p, needs, asked_by="planner")
     asyncio.create_task(_animate(orch, p))
 

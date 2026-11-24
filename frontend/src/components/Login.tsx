@@ -28,7 +28,7 @@ export function Login({ allowSignup, onDone }: { allowSignup: boolean; onDone: (
   return (
     <main className="login-page">
       <form className="login-card" onSubmit={submit}>
-        <div className="login-brand"><span className="brand-mark">◆</span> POC Maker</div>
+        <div className="login-brand"><span className="brand-mark">◆</span> PoC Studio</div>
         <h1>{mode === "login" ? "Sign in" : "Create your account"}</h1>
         <p className="muted small">
           {mode === "login" ? "Your POCs, and the ones colleagues shared with you." : "Build POCs with your team and your agents."}

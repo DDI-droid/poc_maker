@@ -9,8 +9,8 @@ workspace, read-only for everyone but the planner, and every coder prompt carrie
 Acceptance tests. After the build a tester agent writes, from the brief, the acceptance criteria, the contracts and
 the user's files (not from the code):
 - tests/acceptance/test_api.py: pytest + FastAPI TestClient, the main flows end to end;
-- tests/acceptance/ui_flows.json: browser click-throughs as data, which POC Maker itself runs with Playwright (no
-  agent-written code runs in POC Maker's process).
+- tests/acceptance/ui_flows.json: browser click-throughs as data, which PoC Studio itself runs with Playwright (no
+  agent-written code runs in PoC Studio's process).
 Both run on a throwaway copy of the workspace, so tests may create and change data. The tests are snapshotted outside
 the workspace and restored before every run: the integrator fixes the app, it cannot bend the tests (it can dispute
 one, and the tester then re-checks it against the brief).
@@ -46,7 +46,7 @@ STEP_TIMEOUT_MS = 8000
 
 # ---------- contracts ----------
 
-CONTRACTS_PROMPT = """You are the plan agent of POC Maker. Several coding agents will build the plan below in parallel
+CONTRACTS_PROMPT = """You are the plan agent of PoC Studio. Several coding agents will build the plan below in parallel
 and must fit together without talking to each other. Write the binding contracts they all follow:
 - entities: every data object that crosses a module or the API, with EXACT field names and types (snake_case);
 - api: every route the frontend or a test calls: method, path, request body (or null), response shape, error shape;
@@ -163,11 +163,11 @@ def install_contracts(ws: Workspace, plan: dict[str, Any]) -> str:
 
 # ---------- the tester agent ----------
 
-TESTER = f"""You are the QA engineer of POC Maker. Write acceptance tests that prove the POC does what the brief
+TESTER = f"""You are the QA engineer of PoC Studio. Write acceptance tests that prove the POC does what the brief
 promises, from the user's point of view. Test against the brief, the acceptance criteria and the contracts, NOT
 against the code: other agents wrote the code in parallel and it may not match; your tests are how we find out.
 Read the code only to learn how the app starts and where it keeps data, never to copy its current behaviour as the
-expected result. You may write only under {TESTS_DIR}/. Don't run the tests: POC Maker runs them on a throwaway copy.
+expected result. You may write only under {TESTS_DIR}/. Don't run the tests: PoC Studio runs them on a throwaway copy.
 
 Write two files:
 1. {API_TESTS}: pytest + `from fastapi.testclient import TestClient` + `from app.main import app`. Cover every route
@@ -178,7 +178,7 @@ Write two files:
    Each test is independent and named for what the user can do (test_user_can_approve_an_invoice). The tests run on a
    throwaway copy of the workspace, so they may create and change data freely. AI features run without a key: assert
    the clear JSON "add your key" message, never a 500.
-2. {UI_FLOWS}: browser click-throughs of the main flows, as data (POC Maker runs them with Playwright):
+2. {UI_FLOWS}: browser click-throughs of the main flows, as data (PoC Studio runs them with Playwright):
    {{"flows": [{{"name": "...", "steps": [...]}}]}} with steps
    {{"do": "goto", "path": "/"}}
    {{"do": "click", "text": "<visible button or link text>"}}  (or "label" / "placeholder" / "testid" / "selector")

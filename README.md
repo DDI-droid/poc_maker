@@ -1,4 +1,4 @@
-# POC Maker
+# PoC Studio
 
 Turns an idea (text, sketches, screenshots, videos, PDFs, decks, spreadsheets) into a working, good-looking,
 deployed proof-of-concept with minimal back-and-forth.
@@ -34,7 +34,7 @@ switching back. Keys go in `.env` at the repo root or in `backend/.env` (`OPENAI
 
 ## Keys for the generated POCs
 
-POC Maker never gives its own keys to the apps it builds. When a plan (or the code) needs a key, the user is asked
+PoC Studio never gives its own keys to the apps it builds. When a plan (or the code) needs a key, the user is asked
 to submit that POC's own key now or later (notification + Deploy tab → Keys). Values are stored in
 `data/secrets/<project>.json` (mode 600, git-ignored, outside the project folder), never in chat, answers or
 prompts, and are injected only into that POC's container. Deployed POCs listen on 127.0.0.1 only.
@@ -52,7 +52,7 @@ With `POCMAKER_BITBUCKET_WORKSPACE` set, the survey's internal assets come from 
 `BITBUCKET_EMAIL` + `BITBUCKET_API_TOKEN` (Atlassian API token, scope `read:repository`) or `BITBUCKET_ACCESS_TOKEN`.
 Without a workspace the dummy catalog is used; with a workspace but no credentials there is no DPA connector at all.
 
-**Publishing (`POCMAKER_BITBUCKET_PUSH=true`).** The first time a POC goes live, POC Maker creates a new private repo
+**Publishing (`POCMAKER_BITBUCKET_PUSH=true`).** The first time a POC goes live, PoC Studio creates a new private repo
 `poc-<name>-<id>` and pushes `main` (optional: `POCMAKER_BITBUCKET_PROJECT` for a shared project). Each later change is
 pushed to its own branch `change/<n>-<title>` with a pull request; the chat asks whether to merge it (or say "merge it").
 The token then also needs `write:repository`, `admin:repository`, `read:pullrequest`, `write:pullrequest`; without an email it is sent as Bearer. The git
@@ -93,13 +93,13 @@ are logged, not in the cost audit (audio tokens aren't priced there).
   builds, every CSS class is styled.
 - **Acceptance tests.** A tester agent writes `tests/acceptance/test_api.py` and `ui_flows.json` from the brief, the
   acceptance criteria, the contracts and the user's files (not from the code). They run on a throwaway copy of the
-  workspace; UI flows are executed by POC Maker's own Playwright and fail on any 5xx. The integrator fixes the app
+  workspace; UI flows are executed by PoC Studio's own Playwright and fail on any 5xx. The integrator fixes the app
   until they pass; it can't edit the tests (it can dispute one, and the tester re-checks it against the brief).
 - **Design review.** Screenshots scored by the vision model; a UI agent fixes what it reports.
 
 ## Sandbox
 
-Agent shell commands, build checks, acceptance runs and process-mode POCs never see POC Maker's environment (its
+Agent shell commands, build checks, acceptance runs and process-mode POCs never see PoC Studio's environment (its
 provider keys). On Linux/WSL with bubblewrap they also run in a filesystem sandbox: the system is read-only; home,
 this repo, `data/` (other projects, stored keys) and WSL's Windows user profiles are hidden; only the POC's workspace
 and a private package cache (`data/sandbox-cache`) are writable. `GET /api/health` shows the mode.

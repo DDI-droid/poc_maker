@@ -1,7 +1,7 @@
 """Keys for the generated POCs, supplied by the user per project.
 
-Rules (owner's requirement): a POC never gets POC Maker's own provider keys (e.g. the OPENAI_API_KEY in this repo's
-.env). When a POC needs a key, POC Maker asks the user to submit that POC's key now or later. Values:
+Rules (owner's requirement): a POC never gets PoC Studio's own provider keys (e.g. the OPENAI_API_KEY in this repo's
+.env). When a POC needs a key, PoC Studio asks the user to submit that POC's key now or later. Values:
 - live only in data/secrets/<project_id>.json (mode 600), outside the project directory, so the project file
   endpoint can't serve them and they are never part of project.json, chat messages, question answers or prompts;
 - are injected only into that project's running POC (container env / process env).
@@ -101,7 +101,7 @@ def register(orch: "Orchestrator", p: Project, needs: list[dict[str, Any]] | lis
             continue
         text = (f"This POC uses {service} ({name})" + (f" for {purpose}" if purpose else "") + ". "
                 f"Would you like to submit your own {service} key for it now, or give it later? "
-                "POC Maker never uses its own keys for the apps it builds; until you add one, that feature stays off.")
+                "PoC Studio never uses its own keys for the apps it builds; until you add one, that feature stays off.")
         q = orch_ask(orch, p, asked_by, text, name)
         req.question_id = q.id
     if added:
