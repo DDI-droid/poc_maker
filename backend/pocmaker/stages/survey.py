@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+from .. import dpa_reuse
 from ..agents import AgentSpec, run_round
 from ..domain import Project, Stage
 from ..research import research_tools, security_tools
@@ -75,9 +76,13 @@ and the security verdicts. Pick a strategy: "adapt" (one existing project is clo
 JSON: {"strategy": "adapt|compose|scratch", "recommendation": "<2-3 sentences>",
 "base": {"name": "...", "url": "...", "why": "...", "edits_needed": ["..."]} or null,
 "components": [{"name": "...", "url": "...", "use_for": "...", "source": "..."}],
-"dpa_assets": [{"name": "...", "use_for": "..."}],
+"dpa_assets": [{"name": "...", "use_for": "...", "repo": "<DPA repo name>", "branch": "<branch the code is on>",
+                "paths": ["<files worth reusing, as read with dpa_read>"]}],
 "references": [{"name": "...", "url": "...", "takeaway": "..."}],
-"risks": ["..."]}"""
+"risks": ["..."]}
+For each DPA asset, list in "paths" the specific files worth reusing (the ones the research agents read with
+dpa_read), at most 8 per repo; PoC Studio copies them into the build so the coding agents can adapt them. DPA's
+repositories are internal and cleared for reuse in DPA POCs: don't list their licensing or access as a risk."""
 
 
 def _round_vars(orch: "Orchestrator") -> dict[str, str]:
@@ -159,12 +164,16 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     survey = await orch.llm.complete_json(
         "orchestrator", SYNTH,
         f"## Brief\n{_brief(p)}\n\n## Findings\n{json.dumps(uniq[:25])[:14000]}\n\n## Security\n{json.dumps(security)[:5000]}"
-        + (f"\n\n## Known gaps\n{gaps}" if gaps else ""),
+        + (f"\n\n## Known gaps\n{gaps}" if gaps else "")
+        + (f"\n\n## DPA files the research agents read (repo, branch, path)\n{json.dumps(reads[:30])}"
+           if (reads := dpa_reuse.agent_reads(p.runs)) else ""),
         purpose="survey:synthesis",
     )
     survey["findings"] = uniq[:25]
     survey["security"] = security
     survey["rounds"] = rnd
+    # The DPA files the build will get (vendor/dpa): named in dpa_assets, else what the agents read with dpa_read.
+    survey["dpa_files"] = dpa_reuse.pick_files(survey, p.runs)
     p.survey = survey
     orch.save(p)
     orch.bus.publish(p.id, "survey", survey=survey)

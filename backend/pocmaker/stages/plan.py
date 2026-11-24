@@ -12,7 +12,7 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
-from .. import acceptance, pocllm, secrets
+from .. import acceptance, dpa_reuse, pocllm, secrets
 from ..agents import AgentSpec, run_round
 from .develop import files_index
 from ..domain import Project, Stage
@@ -98,7 +98,7 @@ def normalise(plan: dict[str, Any]) -> dict[str, Any]:
         t.setdefault("title", tid)
         t.setdefault("description", "")
         t.setdefault("area", "backend")
-        t["files"] = [str(f) for f in (t.get("files") or [])]
+        t["files"] = [str(f) for f in (t.get("files") or []) if not str(f).startswith(dpa_reuse.VENDOR_DIR)]
         t["status"] = "todo"
     ids = {t["id"] for t in tasks}
     for t in tasks:
@@ -159,15 +159,29 @@ def uses_ai(plan: dict[str, Any]) -> bool:
     return any(k in text for k in (pocllm.LLM_KEY, "LLM_BASE_URL", "LLM_MODEL"))
 
 
-async def run(orch: "Orchestrator", p: Project) -> None:
-    orch.status(p, "Plan agent is designing the build...")
-    task = (
+def dpa_files(p: Project) -> list[dict[str, str]]:
+    """The DPA files this build gets in vendor/dpa (recorded by the survey; older surveys: worked out again)."""
+    survey = p.survey or {}
+    if "dpa_files" in survey:
+        return list(survey.get("dpa_files") or [])
+    return dpa_reuse.pick_files(survey, p.runs)
+
+
+def plan_task(orch: "Orchestrator", p: Project, files: list[dict[str, str]]) -> str:
+    return (
         f"## Brief\n{json.dumps(p.brief.model_dump() if p.brief else {}, indent=1)}\n\n"
-        f"## Survey of works\n{json.dumps({k: v for k, v in (p.survey or {}).items() if k != 'findings'}, indent=1)[:9000]}\n\n"
-        f"## Conversation\n{orch.transcript(p, limit=12)}\n\n"
+        f"## Survey of works\n{json.dumps({k: v for k, v in (p.survey or {}).items() if k not in ('findings', 'dpa_files')}, indent=1)[:9000]}\n\n"
+        + dpa_reuse.plan_note(files)
+        + f"## Conversation\n{orch.transcript(p, limit=12)}\n\n"
         + (f"## User's files (copied into the workspace before the build)\n{idx}\n\n" if (idx := files_index(p)) else "")
         + "Produce the plan and call finish."
     )
+
+
+async def run(orch: "Orchestrator", p: Project) -> None:
+    orch.status(p, "Plan agent is designing the build...")
+    reuse = dpa_files(p)
+    task = plan_task(orch, p, reuse)
     spec = AgentSpec(name="planner", role="planner", system=PLANNER, task=task, tools=[], max_steps=4,
                      result_hint='{"summary": "...", "stack": {...}, "architecture": [...], "ui": {...}, "tasks": [...], "contracts": {...}, "secrets": [...], "run": {...}, "acceptance": [...]}')
     [result] = await run_round(orch, p, Stage.PLAN, 1, [spec])
@@ -176,6 +190,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         result = await orch.llm.complete_json("planner", PLANNER, task, purpose="plan:fallback-json")
     plan = normalise(result)
     plan["animation"] = None
+    plan["dpa_files"] = reuse  # copied into vendor/dpa when the build starts (develop)
     p.plan = plan
     await acceptance.ensure_contracts(orch, p)  # wave 0: binding names and shapes before any coder starts
     orch.save(p)
