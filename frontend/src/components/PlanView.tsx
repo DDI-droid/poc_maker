@@ -101,7 +101,7 @@ export function PlanView({ project }: { project: Project }) {
             <button className="flow-close" onClick={() => setFull(false)} aria-label="Close full screen">✕</button>
           </div>
           <div className="flow-overlay-body">
-            <div className="flow-overlay-graph">{flow("full")}</div>
+            <div className="flow-overlay-graph">{flow(taskCard ? "full-with-task" : "full")}</div>
             {taskCard && <aside className="flow-overlay-task">{taskCard}</aside>}
           </div>
         </div>,

@@ -625,7 +625,7 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
   font-size: 12.5px; cursor: pointer; }
 .flow-full svg { width: 14px; height: 14px; }
 .flow-full:hover { background: #5865f2; border-color: #5865f2; color: #fff; }
-.flow-overlay { position: fixed; inset: 0; z-index: 300; background: rgba(0, 0, 0, .78); display: flex;
+.flow-overlay { position: fixed; inset: 0; z-index: 300; background: rgba(17, 18, 20, .94); backdrop-filter: blur(3px); display: flex;
   flex-direction: column; padding: 20px 24px 24px; animation: notif-in .14s ease-out; }
 .flow-overlay-head { display: flex; align-items: center; gap: 16px; color: #f2f3f5; font-weight: 600; padding: 0 2px 12px; }
 .flow-overlay-head .muted { font-weight: 400; margin-right: auto; }
