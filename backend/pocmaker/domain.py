@@ -157,6 +157,10 @@ class Project(BaseModel):
     runs: list[AgentRun] = Field(default_factory=list)
     deployment: dict[str, Any] | None = None
     secrets: list[SecretRequirement] = Field(default_factory=list)
+    # Collaboration (auth.py): the user who created the POC and the colleagues it is shared with. A project without an
+    # owner (created before login existed, or with POCMAKER_AUTH_REQUIRED=false) is visible to every logged-in user.
+    owner: str | None = None
+    members: list[str] = Field(default_factory=list)
     # The model the POC's own AI features use, chosen by the user in chat (pocllm.py): provider, base_url, model.
     poc_llm: dict[str, str] = Field(default_factory=dict)
     error: str | None = None

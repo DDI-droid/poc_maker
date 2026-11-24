@@ -129,6 +129,8 @@ export interface Project {
   runs: AgentRun[];
   deployment: { url?: string; status?: string; mode?: string; [k: string]: unknown } | null;
   secrets?: SecretRequirement[];
+  owner?: string | null;
+  members?: string[];
   error: string | null;
 }
 
@@ -142,3 +144,9 @@ export interface ProjectSummary {
   open_questions: number;
   deployment: Project["deployment"];
 }
+
+export interface User { id: string; name: string; email: string }
+export interface AuthState { auth_required: boolean; allow_signup: boolean; user: User | null }
+export interface Member extends User { role: "owner" | "member" }
+export interface AgentToken { id: string; name: string; created: number }
+export interface Author { id: string; name: string; kind: "user" | "agent" }
