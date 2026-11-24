@@ -125,3 +125,18 @@ def test_answering_twice_does_not_advance_the_flow_twice(client):
     _answer(c, pid, prov, pocllm.OPENAI)
     _answer(c, pid, prov, pocllm.OPENAI)
     assert len(_open(c, pid, "llm-model")) == 1
+
+
+def test_ai_features_get_the_model_flow_even_if_the_planner_omits_the_key():
+    """box1 live test: stack.ai described a chat-model call and a task built it, but the plan had no "secrets"."""
+    from pocmaker.stages import plan as plan_mod
+
+    base = {"tasks": [{"id": "t1", "title": "Explain flags AI proxy", "files": ["app/ai.py"]}]}
+    p1 = plan_mod.normalise({**base, "stack": {"ai": "OpenAI chat completions for Explain flags only"}})
+    assert [s["name"] for s in p1["secrets"]] == ["LLM_API_KEY"] and pocllm.needs_llm(p1["secrets"])
+    for no_ai in ("None (rule-based only)", "none", "N/A", "", "-", "no AI"):
+        assert plan_mod.normalise({**base, "stack": {"ai": no_ai}})["secrets"] == [], no_ai
+    via_task = {"tasks": [{"id": "t1", "title": "x", "files": ["a.py"], "description": "reads LLM_MODEL"}], "stack": {}}
+    assert pocllm.needs_llm(plan_mod.normalise(via_task)["secrets"])
+    listed = {**base, "stack": {"ai": "chat model"}, "secrets": [{"name": "LLM_API_KEY", "service": "OpenAI"}]}
+    assert len(plan_mod.normalise(listed)["secrets"]) == 1  # not added twice

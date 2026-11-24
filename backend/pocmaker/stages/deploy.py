@@ -216,8 +216,12 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         (ws.root / "Dockerfile").write_text(DEFAULT_DOCKERFILE.format(port=port, cmd=_start_cmd(ws.root)), encoding="utf-8")
     if not (ws.root / ".dockerignore").exists():
         (ws.root / ".dockerignore").write_text(".venv\nnode_modules\nfrontend/node_modules\n.git\n__pycache__\n*.log\n", encoding="utf-8")
-    # Keys the code reads that the plan didn't list: ask the user for them too (non-blocking).
-    secrets.register(orch, p, sorted(secrets.scan_workspace(ws.root)), asked_by="deploy")
+    # Keys the code reads that the plan didn't list: ask the user for them too (non-blocking). A model key starts the
+    # chat flow (provider -> model -> key) instead of a bare key request.
+    found = sorted(secrets.scan_workspace(ws.root))
+    if pocllm.LLM_KEY in found:
+        pocllm.start(orch, p)
+    secrets.register(orch, p, found, asked_by="deploy")
     host_port = (p.deployment or {}).get("port") or free_port(orch.settings.deploy_port_start)
     use_docker = await docker_available()
     dep = await (deploy_docker if use_docker else deploy_process)(orch, p, ws, port, int(host_port))

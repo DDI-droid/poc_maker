@@ -129,7 +129,26 @@ def normalise(plan: dict[str, Any]) -> dict[str, Any]:
     plan.setdefault("architecture", [])
     plan.setdefault("run", {"port": 8000})
     plan.setdefault("acceptance", [])
+    # AI features need the model choice + key flow even when the planner forgets to list the key (box1 live test:
+    # stack.ai described a chat-model call, an "Explain flags AI proxy" task existed, but "secrets" was missing).
+    if not isinstance(plan.get("secrets"), list):
+        plan["secrets"] = []
+    if uses_ai(plan) and not pocllm.needs_llm(plan["secrets"]):
+        plan["secrets"].append({"name": pocllm.LLM_KEY, "service": "AI model",
+                                "purpose": str((plan.get("stack") or {}).get("ai") or "the POC's AI features")[:120]})
     return plan
+
+
+NO_AI = re.compile(r"^\s*(?:(?:none|no|n/?a|not used|not needed|-)(?![a-z])|$)", re.I)
+
+
+def uses_ai(plan: dict[str, Any]) -> bool:
+    """Does the POC call a model? stack.ai describes one, or a task/contract mentions the model settings."""
+    ai = str((plan.get("stack") or {}).get("ai") or "")
+    if ai and not NO_AI.match(ai):
+        return True
+    text = json.dumps([plan.get("tasks"), plan.get("contracts")], default=str)
+    return any(k in text for k in (pocllm.LLM_KEY, "LLM_BASE_URL", "LLM_MODEL"))
 
 
 async def run(orch: "Orchestrator", p: Project) -> None:
