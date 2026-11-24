@@ -229,9 +229,7 @@ details > summary.kv-k { cursor: pointer; }
 .qanswer button { background: var(--grad); border: 0; border-radius: 8px; padding: 6px 12px; color: white; font-weight: 600; }
 
 @media (max-width: 1100px) {
-  .app { grid-template-columns: 1fr; }
-  .nav { display: none; }
-  .work { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .work.with-details { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
 }
 .secret-form { margin-top: 8px; }
 .secret-form .qanswer input[type="password"] { font-family: ui-monospace, monospace; letter-spacing: .5px; }
