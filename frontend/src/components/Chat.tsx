@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { api } from "../api";
-import type { Attachment, Author, Message, Project } from "../types";
+import { slug, tint } from "../util";
+import type { Attachment, Author, Message, Project, User } from "../types";
 import { Markdown } from "./Markdown";
 import { QuestionCard } from "./Notifications";
 
@@ -18,15 +19,38 @@ function AttachmentChip({ a, pid }: { a: Attachment; pid: string }) {
   );
 }
 
-function Bubble({ m, project, onQuick, last }: { m: Message; project: Project; onQuick: (t: string) => void; last: boolean }) {
+const FIVE_MIN = 300;
+
+function speaker(m: Message, me: User | null): { key: string; name: string; kind: "bot" | "agent" | "person" } {
+  if (m.role === "assistant") return { key: "bot", name: "POC Maker", kind: "bot" };
+  const a = m.meta.author as Author | undefined;  // shared POCs: a colleague, or their agent
+  if (a) return { key: `${a.kind}:${a.id}:${a.name}`, name: a.name, kind: a.kind === "agent" ? "agent" : "person" };
+  return { key: "me", name: me?.name ?? "You", kind: "person" };
+}
+
+function MessageRow({ m, project, onQuick, last, grouped, me }: {
+  m: Message; project: Project; onQuick: (t: string) => void; last: boolean; grouped: boolean; me: User | null;
+}) {
   const atts = project.attachments.filter((a) => m.attachments.includes(a.id));
-  const author = m.role === "user" ? (m.meta.author as Author | undefined) : undefined;  // shared POCs: who said it
+  const who = speaker(m, me);
+  const time = new Date(m.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const quiet = m.meta.kind === "ack";
   return (
-    <div className={`bubble ${m.role} ${m.meta.error ? "error" : ""}`}>
-      {m.role === "assistant" && <div className="avatar">◆</div>}
-      <div className="bubble-body">
-        {author && (
-          <div className={`author ${author.kind}`}>{author.kind === "agent" ? "🤖 " : ""}{author.name}</div>
+    <div className={`msg ${grouped ? "grouped" : ""} ${m.meta.error ? "error" : ""} ${quiet ? "quiet" : ""} ${who.kind}`}>
+      <div className="msg-gutter">
+        {grouped ? <span className="msg-time-hover">{time}</span> : (
+          <div className={`avatar ${who.kind}`} style={who.kind === "person" ? { background: tint(who.name) } : undefined}>
+            {who.kind === "bot" ? "◆" : who.kind === "agent" ? "🤖" : who.name.slice(0, 1).toUpperCase()}
+          </div>
+        )}
+      </div>
+      <div className="msg-body">
+        {!grouped && (
+          <div className="msg-head">
+            <span className="msg-name">{who.name}</span>
+            {who.kind !== "person" && <span className="app-tag">{who.kind === "bot" ? "APP" : "AGENT"}</span>}
+            <span className="msg-time">{time}</span>
+          </div>
         )}
         <Markdown text={m.content} />
         {atts.length > 0 && <div className="atts">{atts.map((a) => <AttachmentChip key={a.id} a={a} pid={project.id} />)}</div>}
@@ -57,7 +81,7 @@ function Bubble({ m, project, onQuick, last }: { m: Message; project: Project; o
   );
 }
 
-export function Chat({ project }: { project: Project }) {
+export function Chat({ project, me = null }: { project: Project; me?: User | null }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
@@ -128,9 +152,16 @@ export function Chat({ project }: { project: Project }) {
             </div>
           </div>
         )}
-        {project.messages.filter((m) => m.role !== "system").map((m, i, arr) => (
-          <Bubble key={m.id} m={m} project={project} onQuick={onQuick} last={i === arr.length - 1} />
-        ))}
+        {!empty && <div className="chan-intro">
+          <div className="chan-intro-title"><span className="hash">#</span>{slug(project.name)}</div>
+          <div className="muted small">The start of this POC's channel. Everyone on it, and their agents, sees the same thread; each request is planned and built by parallel agents.</div>
+        </div>}
+        {project.messages.filter((m) => m.role !== "system").map((m, i, arr) => {
+          const prev = arr[i - 1];
+          const grouped = !!prev && speaker(prev, me).key === speaker(m, me).key && m.ts - prev.ts < FIVE_MIN
+            && !prev.meta.kind && !m.meta.kind;
+          return <MessageRow key={m.id} m={m} project={project} onQuick={onQuick} last={i === arr.length - 1} grouped={grouped} me={me} />;
+        })}
         {inChat.length > 0 && (
           <div className="chat-questions">
             {inChat.map((q) => <QuestionCard key={q.id} q={q} pid={project.id} />)}
@@ -159,13 +190,14 @@ export function Chat({ project }: { project: Project }) {
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
             onPaste={onPaste}
-            placeholder={empty ? "Describe your idea… (drop files anywhere)" : "Reply, or ask for a change…"}
+            placeholder={empty ? `Describe the POC for #${slug(project.name)}… (drop files anywhere)` : `Message #${slug(project.name)}`}
             rows={Math.min(6, Math.max(1, text.split("\n").length))}
           />
           <button className="send" disabled={sending || (!text.trim() && !files.length)} onClick={() => send()}>
-            {sending ? "…" : "↑"}
+            {sending ? "…" : "Send"}
           </button>
         </div>
+        <div className="composer-hint">Enter to send, Shift+Enter for a new line. Attach or drop PDFs, images, decks, spreadsheets or zips.</div>
       </div>
       {drag && <div className="dropzone">Drop files to attach</div>}
     </section>

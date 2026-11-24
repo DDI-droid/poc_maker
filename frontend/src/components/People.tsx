@@ -32,7 +32,7 @@ export function People({ project, me }: { project: Project; me: User }) {
   return (
     <div className="notif">
       <button className="bell" onClick={() => setOpen(!open)} title="People on this POC and their agents">
-        👥 {1 + (project.members?.length ?? 0)}
+        👥 People ({1 + (project.members?.length ?? 0)})
       </button>
       {open && (
         <div className="notif-panel people-panel">

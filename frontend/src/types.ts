@@ -131,6 +131,7 @@ export interface Project {
   secrets?: SecretRequirement[];
   owner?: string | null;
   members?: string[];
+  repo?: { url?: string; slug?: string; workspace?: string; prs?: unknown[] } | null;
   error: string | null;
 }
 
