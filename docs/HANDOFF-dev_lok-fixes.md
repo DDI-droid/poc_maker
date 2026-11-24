@@ -4,8 +4,31 @@ Builds on `dev_lok` (see `HANDOFF-dev_lok.md`). Fixes the findings of a code rev
 and 4 of its list, and covers gap 3 offline. Tests: `cd backend && uv run pytest` (52 pass, 1 skipped where a
 platform tool is missing), on native Windows, on WSL without bubblewrap, and on WSL with bubblewrap.
 
-**Nothing on this branch has been run against a live model yet** (no API key on the machine it was written on). Every
+**Update 2026-11-24:** live runs on box1 are summarised in the next section. The original note follows: nothing on this branch had been run against a live model (no API key on the machine it was written on). Every
 claim below is backed by offline tests with a faked model, not by a pipeline run.
+
+## Status 2026-11-24 (live runs on box1, DPA LAN, Docker + bubblewrap + Playwright)
+
+| Run | Model | Result |
+|---|---|---|
+| Build 1 (invoice pack) | on-prem mimo | 3/7 tasks on 23 Nov (agents ran out of steps) → fixes below → retried: deployed. Flags partly wrong, API shape mismatch; the acceptance tests caught both, the integrator didn't fix them |
+| Build 3 (invoice pack + AI "explain flags") | OpenAI gpt-6-luna | **Live in 17 min, 201 calls, $0.11.** 10/10 tasks, every build check, API acceptance 11/11, UI flows 5/6; flags correct; design review 6/10; model choice → Sutradhar |
+
+Found live and fixed (each with a test that fails on the old code): sandbox hid toolchains in `~/.local/opt`;
+no retry on dropped model connections; clarify offered stacks/models the build can't honour; coding agents spent
+their steps reading and pip-installing, looped on repeated reads up to a 468k-token context, and couldn't count a
+folder as written; no `requirements.txt` owner (backend never installed); broken builds and failed deploys shown as
+live; Docker images shipped agents' test databases (`**/` patterns); security agents asked the user for npm data;
+the POC Maker chat blanked the page in current Chrome after a new message.
+
+Added: self-repair passes before deploy (a build that still fails is not deployed); every change request planned into
+parallel tasks with contract updates; POC model choice in chat (Sutradhar / OpenAI / other, then model, then key);
+login + shared POCs + personal agent tokens (`POCMAKER_AUTH_REQUIRED`); documentation offer after the first deploy
+(user guide from screenshots + how it works); DPA connector on Bitbucket (2 allowlisted repos, all branches) and
+publishing each POC to Bitbucket (repo + main, branch + PR per change, merge from chat). README lists the switches.
+
+Not yet live-tested: the Bitbucket connector and publishing (need the token and names in `.env`); login in a full
+build (tested in a browser on box1 and by unit tests).
 
 ## Review findings fixed
 
