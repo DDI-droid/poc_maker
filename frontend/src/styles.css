@@ -529,3 +529,9 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
 .voice-error { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--bad); }
 .link-btn { background: none; border: 0; padding: 0; color: var(--accent2); font-size: inherit; text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .icon-btn.mic.recording, .rec-dot { animation: none; } }
+
+/* ===== 900-1100 px wide: the details panel narrows instead of pushing the page sideways ===== */
+.main, .chat { min-width: 0; }
+@media (max-width: 1100px) and (min-width: 901px) {
+  .work.with-details { grid-template-columns: minmax(0, 1fr) minmax(280px, 40%); }
+}

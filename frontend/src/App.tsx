@@ -13,14 +13,21 @@ import { slug, tint } from "./util";
 export default function App() {
   // Login (POCMAKER_AUTH_REQUIRED): null while loading; then who is signed in, if anyone.
   const [auth, setAuth] = useState<AuthState | null>(null);
+  // If the check fails (server restarting), keep waiting and retry: never guess "login is off".
   const loadMe = useCallback(async () => {
-    try { setAuth(await api.me()); } catch { setAuth({ auth_required: false, allow_signup: false, user: null }); }
+    try { setAuth(await api.me()); return true; } catch { return false; }
   }, []);
   useEffect(() => {
-    loadMe();
-    const out = () => setAuth((a) => (a ? { ...a, user: null } : a));
+    let stopped = false;
+    let retry: number | undefined;
+    const attempt = async () => {
+      if (!(await loadMe()) && !stopped) retry = window.setTimeout(attempt, 2000);
+    };
+    attempt();
+    // Session ended: drop the user now, and re-check (the server may have turned login on since the page loaded).
+    const out = () => { setAuth((a) => (a ? { ...a, user: null } : a)); loadMe(); };
     onUnauthorized.addEventListener("401", out);
-    return () => onUnauthorized.removeEventListener("401", out);
+    return () => { stopped = true; window.clearTimeout(retry); onUnauthorized.removeEventListener("401", out); };
   }, [loadMe]);
   const signedOut = !!auth?.auth_required && !auth.user;
   return auth === null ? <div className="app" /> : signedOut
@@ -31,7 +38,11 @@ export default function App() {
 function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [active, setActive] = useState<string | null>(() => localStorage.getItem("pocmaker.active"));
-  const { project, connected } = useProject(active);
+  const { project, connected, gone } = useProject(active);
+  useEffect(() => {
+    // The POC was deleted, or you were removed from it: back to the landing page.
+    if (gone) { setActive(null); localStorage.removeItem("pocmaker.active"); }
+  }, [gone]);
 
   const reload = useCallback(async () => {
     try {
