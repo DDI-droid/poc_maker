@@ -55,6 +55,34 @@ publishing (repo + main, change branch + PR, merge from chat); login and sharing
   - Change branches stack: each PR includes earlier unmerged changes.
   - A removed member keeps receiving live updates until they reload the page.
 
+## Late evening 24 Nov: PoC Studio, self-repair, DPA reuse
+
+- **Name**: the product is now **PoC Studio** in the UI, chat, prompts, commit author and docs. Internal names
+  (`pocmaker` package, `POCMAKER_*` settings, paths) are unchanged.
+- **UI**:
+  - A «/» handle at the middle of each side panel's edge collapses or expands it.
+  - Channels can be renamed: click the title, or double-click (or ✎) in the list. Renamed channels keep their
+    name when the brief is written.
+  - Channels can be deleted: trash icon on hover, owner only.
+  - The notification panel closes itself when nothing is left to answer.
+- **Self-repair** (CuisineScope failed on a syntax error that two repair passes could not fix):
+  - A Python write or edit that would stop a file compiling is refused, and the agent gets the error back.
+  - Up to 12 repair passes (`repair_cycles`). A failure that doesn't change gets 30 steps and a note to try a
+    different approach.
+  - A working build is snapshotted before the design review. Design fixes that break it are rolled back.
+- **DPA reuse**:
+  - The survey records which DPA files to reuse (`survey.dpa_files`).
+  - The build copies them into `vendor/dpa/<repo>/<path>`. The folder is read-only for agents, and the connector
+    allowlist still applies.
+  - The plan must include a task that adapts the files, and the README credits the repo.
+- **Tests**:
+  - 181 pass on box1 (`test_repair_loop.py`, `test_dpa_reuse.py` among them).
+  - Live lab (`repair_lab.py` in the run kit, real model, copies only): 6/6 broken builds repaired to a working
+    build. The cases were the CuisineScope failure replayed, and five breakages injected into the Invoice Tracker:
+    a dangling `elif`, a renamed import, a renamed function, a frontend type error and a missing dependency.
+  - All six were fixed in the normal integration step, in 1.6-3.1 minutes. Acceptance UI-flow tests still fail
+    in places; they don't block a deploy.
+
 ## Review findings fixed
 
 | Finding | Fix | Test |
