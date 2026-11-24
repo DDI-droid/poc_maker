@@ -130,9 +130,11 @@ POC_LLM_DEFAULTS = {"LLM_BASE_URL": "https://api.openai.com/v1", "LLM_MODEL": "g
 # Never in the image: build/agent leftovers and runtime state. box1 live test: agents ran the acceptance tests against
 # the workspace itself, so data/invoices.db held 471 test invoices (6 expected) and shipped in the image, together with
 # a pydeps/ folder an agent had pip-installed into. The deployed POC creates and seeds its own database on first start.
-DOCKERIGNORE = [".venv", "node_modules", "frontend/node_modules", ".git", "__pycache__", "*.log", "pydeps",
-                "tests", ".pytest_cache", "*.db", "*.db-journal", "*.db-wal", "*.db-shm", "*.sqlite", "*.sqlite3",
-                ".smoke.log"]
+# Docker matches these from the context root, so files in sub-folders need the **/ form (box1 live test: "*.sqlite3"
+# missed data/invoice_tracker.sqlite3, and the deployed POC opened with 15 test invoices instead of its 6 seeds).
+DOCKERIGNORE = [".venv", "**/.venv", "node_modules", "**/node_modules", ".git", "**/__pycache__", "**/*.log", "pydeps",
+                "**/pydeps", "tests", "**/.pytest_cache", "**/*.db", "**/*.db-journal", "**/*.db-wal", "**/*.db-shm",
+                "**/*.sqlite", "**/*.sqlite3", "**/.smoke.log"]
 
 
 def ensure_dockerignore(root: Path) -> None:

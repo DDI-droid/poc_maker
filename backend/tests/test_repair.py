@@ -169,7 +169,7 @@ def test_the_docker_image_never_ships_runtime_state(tmp_path):
     deploy.ensure_dockerignore(tmp_path)
     lines = (tmp_path / ".dockerignore").read_text(encoding="utf-8").splitlines()
     assert lines[:2] == ["node_modules", "custom-thing"]  # the agents' own entries are kept
-    assert {"*.db", "*.sqlite", "*.sqlite3", "pydeps", "tests", ".venv"} <= set(lines)
+    assert {"**/*.db", "**/*.sqlite", "**/*.sqlite3", "pydeps", "tests", ".venv"} <= set(lines)  # sub-folders too
     assert lines.count("node_modules") == 1
     deploy.ensure_dockerignore(tmp_path)
     assert (tmp_path / ".dockerignore").read_text(encoding="utf-8").splitlines() == lines  # idempotent
