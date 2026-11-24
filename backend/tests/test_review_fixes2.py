@@ -204,3 +204,32 @@ def test_the_same_email_twice_is_a_clear_error_not_a_crash(app):
         assert "already exists" in str(e.value)
     finally:
         store._q = real_q
+
+
+async def test_try_again_after_a_broken_change_repairs_instead_of_deploying(setup, monkeypatch):  # noqa: F811
+    orch, p, ws, remote, calls = setup
+    p.plan = {"tasks": [], "integration": {"build_ok": False}}
+    p.deployment = {"status": "running"}
+    did = []
+
+    async def no_tasks(*a):
+        return 0
+
+    async def repair(orch_, p_):
+        did.append("develop")
+        p_.plan["integration"]["build_ok"] = True
+
+    async def deploy_run(orch_, p_):
+        did.append("deploy")
+
+    monkeypatch.setattr(live.develop, "_absorb", no_tasks)
+    monkeypatch.setattr(live.develop, "run", repair)
+    monkeypatch.setattr(live.deploy, "run", deploy_run)
+    monkeypatch.setattr(live.gitpush, "publish", lambda *a, **k: _noop())
+    p.messages.append(Message(role="user", content="try again"))
+    await live.change(orch, p)
+    assert did == ["develop", "deploy"]  # repaired first, deployed only once the build works
+
+
+async def _noop():
+    return None

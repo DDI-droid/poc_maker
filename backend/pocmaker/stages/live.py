@@ -39,12 +39,14 @@ async def change(orch: "Orchestrator", p: Project) -> None:
             return
     orch.status(p, "Turning your request into build tasks...")
     added = await develop._absorb(orch, p, msgs, [], 0)
-    if not added:
+    if not added and develop.deployable(p):
         if (p.deployment or {}).get("status") != "running":
             orch.set_stage(p, Stage.DEPLOY)
             await deploy.run(orch, p)
             orch.set_stage(p, Stage.LIVE)
         return
+    # No new tasks but the last change broke the build ("try again"): another repair pass, not a silent no-op
+    # and never a deploy of the broken code.
     orch.set_stage(p, Stage.DEVELOP)
     await develop.run(orch, p)
     if not develop.deployable(p):
