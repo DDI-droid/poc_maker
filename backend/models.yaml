@@ -76,4 +76,10 @@ roles:
     tool_extra_body: {reasoning_effort: none}
     supports_vision: true
     max_tokens: 16000
+  # Voice input in the chat composer (POST /api/transcribe): sent to the provider's /audio/transcriptions, not chat,
+  # and never used as a fallback for other roles. Without this role the mic reports voice input as unavailable.
+  transcribe:
+    provider: openai
+    model: gpt-4o-transcribe
+    supports_tools: false
 default_role: orchestrator

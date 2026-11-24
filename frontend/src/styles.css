@@ -515,3 +515,17 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
 .plist::-webkit-scrollbar-thumb, .notif-panel::-webkit-scrollbar-thumb { background: #1a1b1e; border-radius: 4px; border: 0; }
 .plist::-webkit-scrollbar-thumb { background: transparent; }
 .plist:hover::-webkit-scrollbar-thumb { background: #1a1b1e; }
+/* ---------- voice input (composer mic) ---------- */
+.icon-btn.mic { display: inline-grid; place-items: center; flex: none; color: var(--muted); transition: color .15s, border-color .15s; }
+.icon-btn.mic:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.icon-btn.mic.off { opacity: .45; cursor: default; }
+.icon-btn.mic.off:hover { color: var(--muted); border-color: var(--line2); }
+.icon-btn.mic.recording { width: auto; min-width: 34px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; background: #dc2626; border-color: #dc2626; color: white; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; animation: mic-pulse 1.4s ease-out infinite; }
+.icon-btn.mic.recording:hover { color: white; border-color: #fca5a5; }
+.mic-stop { width: 9px; height: 9px; border-radius: 2px; background: white; }
+@keyframes mic-pulse { 0% { box-shadow: 0 0 0 0 #dc2626aa; } 70% { box-shadow: 0 0 0 9px #dc262600; } 100% { box-shadow: 0 0 0 0 #dc262600; } }
+.voice-status { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); flex: none; animation: blink 1.2s infinite; }
+.voice-error { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--bad); }
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent2); font-size: inherit; text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) { .icon-btn.mic.recording, .rec-dot { animation: none; } }

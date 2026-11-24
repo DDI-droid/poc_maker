@@ -17,7 +17,7 @@ from sse_starlette.sse import EventSourceResponse
 from . import auth, gitpush, secrets
 from .auth import Actor
 from .config import get_settings
-from .llm import LLM
+from .llm import LLM, LLMError
 from .orchestrator import Orchestrator, summary
 from .store import EventBus, ProjectStore
 
@@ -99,7 +99,34 @@ async def health():
     from . import sandbox
 
     return {"ok": True, "roles": llm.describe(), "providers": await llm.health(), "sandbox": sandbox.describe(),
-            "connectors": [c.describe() for c in orch().connectors], "publish": gitpush.describe()}
+            "connectors": [c.describe() for c in orch().connectors], "publish": gitpush.describe(),
+            "transcription": llm.can_transcribe()}
+
+
+# ---------- voice input ----------
+
+TRANSCRIBE_MAX_BYTES = 25 * 1024 * 1024  # OpenAI's upload limit for /audio/transcriptions
+
+
+@app.post("/api/transcribe")
+async def transcribe(file: UploadFile = File(...), actor: Actor = Depends(current_actor)):
+    """Voice input for the chat composer: a recording in, its text out. The UI puts the text in the message box; it is
+    never sent by itself."""
+    if actor.kind == "agent":
+        raise HTTPException(403, "voice input is for people, not agents")
+    llm: LLM = state["llm"]
+    if not llm.can_transcribe():
+        raise HTTPException(501, "Voice input is not set up on this server (no 'transcribe' model in models.yaml).")
+    audio = await file.read(TRANSCRIBE_MAX_BYTES + 1)
+    if len(audio) > TRANSCRIBE_MAX_BYTES:
+        raise HTTPException(413, "Recording too large: the limit is 25 MB.")
+    if not audio:
+        raise HTTPException(400, "The recording is empty.")
+    try:
+        text = await llm.transcribe(audio, file.filename or "speech.webm", file.content_type or "audio/webm")
+    except LLMError as e:
+        raise HTTPException(502, f"Transcription failed: {e}.")
+    return {"text": text}
 
 
 # ---------- login ----------

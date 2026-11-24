@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     # environment only), bwrap (required), off. See sandbox.py.
     sandbox: str = "auto"
     bwrap_path: str | None = None
+    # Voice input in the chat composer (POST /api/transcribe, model from the `transcribe` role in models.yaml).
+    # None = the model detects the language, so mixed Hindi/English speech works; e.g. "en" or "hi" to force one.
+    transcribe_language: str | None = None
 
 
 class Provider(BaseModel):
@@ -125,6 +128,11 @@ class ModelConfig(BaseModel):
 
     def role(self, name: str) -> RoleModel:
         return self.roles.get(name) or self.roles[self.default_role]
+
+    def optional_role(self, name: str) -> RoleModel | None:
+        """A role that has no fallback (e.g. `transcribe`: a chat model can't take audio). None when not configured."""
+        rm = self.roles.get(name)
+        return rm if rm is not None and rm.provider in self.providers else None
 
 
 DEFAULT_MODELS = {

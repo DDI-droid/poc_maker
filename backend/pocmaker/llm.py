@@ -18,9 +18,18 @@ from typing import Any
 import httpx
 
 from . import costs
-from .config import ModelConfig, RoleModel, get_models
+from .config import ModelConfig, RoleModel, get_models, get_settings
 
 log = logging.getLogger(__name__)
+
+# Voice input: speech-to-text through the provider's OpenAI-compatible /audio/transcriptions endpoint.
+TRANSCRIBE_ROLE = "transcribe"
+TRANSCRIBE_PROMPT = "POC Maker chat: product ideas, features, change requests; may mix Hindi and English."
+# The endpoint picks the decoder from the file name, so a name without a known extension gets one from the mime type.
+AUDIO_EXT = {"audio/webm": ".webm", "video/webm": ".webm", "audio/ogg": ".ogg", "audio/mp4": ".mp4",
+             "audio/x-m4a": ".m4a", "audio/m4a": ".m4a", "audio/mpeg": ".mp3", "audio/wav": ".wav",
+             "audio/x-wav": ".wav", "audio/wave": ".wav", "audio/flac": ".flac"}
+AUDIO_SUFFIXES = {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".oga", ".wav", ".webm"}
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
@@ -38,6 +47,10 @@ def _transient(e: httpx.HTTPError) -> bool:
 
 class LLMError(RuntimeError):
     pass
+
+
+class TranscriptionUnavailable(LLMError):
+    """models.yaml has no `transcribe` role (or it names an unknown provider): voice input is off."""
 
 
 @dataclass
@@ -254,6 +267,53 @@ class LLM:
                     {"role": "user", "content": "That was not valid JSON. Reply again with only the JSON object."},
                 ]
         raise last_err or LLMError("no JSON")
+
+    def can_transcribe(self) -> bool:
+        return self.config.optional_role(TRANSCRIBE_ROLE) is not None
+
+    async def transcribe(self, audio: bytes, filename: str, mime: str) -> str:
+        """Speech to text with the `transcribe` role's model (OpenAI-compatible POST /audio/transcriptions).
+
+        Same client as chat (provider base_url, key header, timeout). One attempt: a person is waiting and can retry.
+        Logged, not written to the cost ledger: usage comes back as audio/text input tokens, which
+        costs.record_call neither splits nor prices. Errors never carry the provider's reply (it may quote the key).
+        """
+        rm = self.config.optional_role(TRANSCRIBE_ROLE)
+        if rm is None:
+            raise TranscriptionUnavailable("voice input is not configured: models.yaml has no 'transcribe' role")
+        mime = (mime or "").split(";")[0].strip().lower() or "application/octet-stream"
+        name = Path(filename or "").name or "speech"
+        if Path(name).suffix.lower() not in AUDIO_SUFFIXES:
+            name = Path(name).stem + AUDIO_EXT.get(mime, ".webm")
+        data = {"model": rm.model, "prompt": TRANSCRIBE_PROMPT}
+        language = get_settings().transcribe_language
+        if language:
+            data["language"] = language
+        key = self.config.providers[rm.provider].api_key
+        started = time.time()
+        try:
+            r = await self._client(rm.provider).post("/audio/transcriptions", data=data,
+                                                     files={"file": (name, audio, mime)})
+        except httpx.HTTPError as e:
+            log.warning("transcribe %s/%s unreachable: %s %s", rm.provider, rm.model, type(e).__name__, e)
+            raise LLMError(f"the transcription service is unreachable ({type(e).__name__})") from e
+        if r.status_code >= 400:
+            body = r.text[:300]
+            if key:
+                body = body.replace(key, "***")
+            log.warning("transcribe %s/%s HTTP %s: %s", rm.provider, rm.model, r.status_code, body)
+            raise LLMError(f"the transcription service answered HTTP {r.status_code}")
+        try:
+            out = r.json()
+            text = out["text"]
+            if not isinstance(text, str):
+                raise TypeError(type(text).__name__)
+        except Exception as e:
+            log.warning("transcribe %s/%s unreadable response: %s", rm.provider, rm.model, e)
+            raise LLMError("the transcription service returned an unreadable response") from e
+        log.info("transcribe %s/%s %s %d bytes in %d ms -> %d chars usage=%s", rm.provider, rm.model, mime, len(audio),
+                 int((time.time() - started) * 1000), len(text), out.get("usage"))
+        return text.strip()
 
     async def aclose(self) -> None:
         for c in self._clients.values():
