@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import acceptance, visual
+from .. import acceptance, dpa_reuse, visual
 from ..agents import AgentSpec, launch, run_round
 from ..domain import AgentRun, Project, Stage
 from .. import sandbox
@@ -472,6 +472,8 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     if note := await asyncio.to_thread(_maybe_clone_base, orch, p, ws):
         orch.say(p, note)
     if note := await asyncio.to_thread(stage_user_files, orch, p, ws):
+        orch.say(p, note)
+    if note := await dpa_reuse.fetch(orch, p, ws):  # the survey's DPA picks, read-only under vendor/dpa
         orch.say(p, note)
     # Binding contracts for every agent (read-only for them); acceptance tests are written against them.
     acceptance.install_contracts(ws, plan)
