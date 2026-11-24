@@ -617,3 +617,24 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
 .notif-empty { width: auto; min-width: 220px; padding: 10px 14px; }
 @keyframes notif-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .notif-panel { animation: none; } }
+
+/* ===== Task graph: full-screen view ===== */
+.flow { position: relative; }
+.flow-full { position: absolute; top: 8px; right: 8px; z-index: 5; display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 6px; border: 1px solid #3f4147; background: #2b2d31; color: #dbdee1;
+  font-size: 12.5px; cursor: pointer; }
+.flow-full svg { width: 14px; height: 14px; }
+.flow-full:hover { background: #5865f2; border-color: #5865f2; color: #fff; }
+.flow-overlay { position: fixed; inset: 0; z-index: 300; background: rgba(0, 0, 0, .78); display: flex;
+  flex-direction: column; padding: 20px 24px 24px; animation: notif-in .14s ease-out; }
+.flow-overlay-head { display: flex; align-items: center; gap: 16px; color: #f2f3f5; font-weight: 600; padding: 0 2px 12px; }
+.flow-overlay-head .muted { font-weight: 400; margin-right: auto; }
+.flow-close { width: 32px; height: 32px; border-radius: 6px; border: 0; background: #2b2d31; color: #dbdee1; font-size: 16px;
+  cursor: pointer; }
+.flow-close:hover { background: #da373c; color: #fff; }
+.flow-overlay-body { flex: 1; min-height: 0; display: flex; gap: 14px; }
+.flow-overlay-graph { flex: 1; min-width: 0; background: #0a0c11; border: 1px solid #3f4147; border-radius: 12px; overflow: hidden; }
+.flow-overlay-task { width: 340px; flex: none; overflow: auto; }
+@media (max-width: 900px) { .flow-overlay { padding: 12px; } .flow-overlay-body { flex-direction: column; }
+  .flow-overlay-task { width: auto; max-height: 35vh; } }
+
