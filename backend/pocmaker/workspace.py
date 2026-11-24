@@ -8,6 +8,7 @@ Shell commands run with the workspace as cwd, a timeout, and a trimmed output.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import os
 import re
 from pathlib import Path
@@ -21,6 +22,39 @@ SKIP_DIRS = {"node_modules", ".git", ".venv", "__pycache__", "dist", "build", ".
 MAX_READ = 20_000
 RUN_TIMEOUT_MAX = 900.0  # seconds; the run tool caps what agents ask for
 BLOCKED_CMD = re.compile(r"(\brm\s+-rf\s+/(?!\S)|\bsudo\b|\bshutdown\b|\breboot\b|\bmkfs\b|:\(\)\s*\{|\bdd\s+if=)")
+
+
+# Installed packages, caches, build output and user uploads: not part of a snapshot (and never touched by restore).
+SNAPSHOT_SKIP = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", ".git", "uploads"}
+
+
+def _py_error(text: str, rel: str) -> str | None:
+    """Why this Python source doesn't compile, or None."""
+    try:
+        compile(text, rel, "exec", dont_inherit=True)
+        return None
+    except SyntaxError as e:
+        line = (e.text or "").rstrip()
+        return f"line {e.lineno}: {e.msg}" + (f"\n    {line.strip()}" if line.strip() else "")
+    except (ValueError, RecursionError, MemoryError):  # null bytes, absurd nesting: leave it to the build checks
+        return None
+
+
+def _breaks_python(p: Path, rel: str, new_text: str) -> str | None:
+    """Refuse a write/edit that would turn a compiling Python file (or a new one) into one that doesn't. The CuisineScope
+    run on box1 ended on such an edit: the repair agent ran out of steps right after it and the build never recovered."""
+    if not rel.endswith(".py") or (err := _py_error(new_text, rel)) is None:
+        return None
+    if p.is_file() and _py_error(p.read_text(encoding="utf-8", errors="replace"), rel) is not None:
+        return None  # it was already broken: let the agent work on it (it is told it still doesn't compile)
+    return (f"error: NOT saved: {rel} would no longer compile ({err}). The file is unchanged. Fix the code "
+            "(e.g. an elif/else after a finished block, indentation, an unclosed bracket) and send the whole change again.")
+
+
+def _still_broken(rel: str, text: str) -> str:
+    if rel.endswith(".py") and (err := _py_error(text, rel)):
+        return f" (warning: {rel} still does not compile: {err})"
+    return ""
 
 
 class Workspace:
@@ -82,9 +116,11 @@ class Workspace:
         if err := self.can_write(rel, task_id):
             return err
         p = self.resolve(rel)
+        if refused := _breaks_python(p, rel, content):
+            return refused
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
-        return f"wrote {p.relative_to(self.root)} ({len(content)} chars)"
+        return f"wrote {p.relative_to(self.root)} ({len(content)} chars)" + _still_broken(rel, content)
 
     def edit(self, rel: str, old: str, new: str, task_id: str) -> str:
         if err := self.can_write(rel, task_id):
@@ -96,8 +132,45 @@ class Workspace:
         n = text.count(old)
         if n != 1:
             return f"error: old text found {n} times; it must match exactly once"
-        p.write_text(text.replace(old, new), encoding="utf-8")
-        return f"edited {rel}"
+        result = text.replace(old, new)
+        if refused := _breaks_python(p, rel, result):
+            return refused
+        p.write_text(result, encoding="utf-8")
+        return f"edited {rel}" + _still_broken(rel, result)
+
+    # ---------- snapshots: the last version whose build worked ----------
+
+    def snapshot(self, dest: Path) -> Path:
+        """Copy the workspace's own files (not installed packages or build output) to `dest`."""
+        if dest.exists():
+            shutil.rmtree(dest)
+        dest.mkdir(parents=True)
+        for rel in self._own_files():
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.root / rel, target)
+        return dest
+
+    def restore(self, src: Path) -> None:
+        """Put the workspace back to a snapshot: its files return, files added since are removed."""
+        keep = {p.relative_to(src) for p in src.rglob("*") if p.is_file()}
+        for rel in self._own_files():
+            if rel not in keep:
+                (self.root / rel).unlink()
+        for rel in keep:
+            target = self.root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src / rel, target)
+
+    def _own_files(self) -> list[Path]:
+        out = []
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            dirnames[:] = [d for d in dirnames if d not in SNAPSHOT_SKIP]
+            for name in filenames:
+                full = Path(dirpath) / name
+                if not full.is_symlink():
+                    out.append(full.relative_to(self.root))
+        return out
 
     async def run(self, cmd: str, timeout: float = 180) -> str:
         if BLOCKED_CMD.search(cmd):

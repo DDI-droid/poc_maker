@@ -97,8 +97,8 @@ async def test_a_build_that_stays_broken_is_repaired_then_not_deployed(tmp_path,
                                             Stage.DEPLOY: fake_deploy})
     await asyncio.wait_for(orch.advance(p), timeout=10)
     assert deployed == [] and p.stage == Stage.DEVELOP and not develop.deployable(p)
-    repairs = [m.content for m in p.messages if "Repair pass" in m.content]
-    assert len(repairs) == orch.settings.repair_cycles and "backend import" in repairs[0]
+    repairs = [m.content for m in p.messages if "Repairing it myself" in m.content]
+    assert len(repairs) == 1 and "backend import" in repairs[0]  # one chat line; each pass shows in the status
     assert len(calls["recovery_prompts"]) == 1 + orch.settings.repair_cycles  # after the rounds + each repair pass
     assert "still fails" in p.messages[-1].content and "not deployed" in p.messages[-1].content
     assert "not deployed" in p.status_line

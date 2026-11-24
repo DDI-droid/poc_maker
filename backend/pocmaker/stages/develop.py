@@ -560,23 +560,40 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     # Still broken: repair it ourselves before giving up (unfinished tasks again, then the integrator on what the
     # checks still report). A build that still fails after this is not deployed.
     cycles = orch.settings.repair_cycles
+    used, stuck, last_sig = 0, 0, None
     for cycle in range(1, cycles + 1):
         if build_ok(checks):
             break
+        used = cycle
+        sig = failure_signature(checks)
+        stuck = stuck + 1 if sig == last_sig else 0
+        last_sig = sig
         failing_names = ", ".join(c["name"] for c in checks if acceptance.is_build_check(c) and not c["ok"])
-        orch.say(p, f"The build still fails ({failing_names}). Repair pass {cycle} of {cycles}: fixing it myself.",
-                 kind="build-update")
+        if cycle == 1:
+            orch.say(p, f"The build still fails ({failing_names}). Repairing it myself (up to {cycles} passes).",
+                     kind="build-update")
         round_no = await recover_failed_tasks(orch, p, ws, tasks, contracts, round_no)
         if tests_pending and (ws.root / "app").is_dir():
             round_no = await acceptance.write_tests(orch, p, ws, round_no, changes=changes)
             tests_pending = False
+        # Same failure as the last pass: more steps, and told not to repeat what didn't work.
+        note = (f"The last {stuck + 1} repair passes ended with exactly these failures. Don't repeat the same fix: "
+                "read the exact error and the code around it, then take a different approach.") if stuck else ""
         checks, more, round_no, _ = await integrate(orch, p, ws, contracts, round_no, label=f" (repair {cycle})",
-                                                    iterations=2)
+                                                    iterations=2, note=note, max_steps=30 if stuck else None)
         fixes += more
     # Design review: screenshots of the running app judged by the vision model; a UI agent fixes what it reports.
+    # A working build is kept aside first: design fixes that break it (and can't be repaired) are rolled back.
+    working = ws.snapshot(orch.store.dir(p.id) / "snapshots" / "working") if build_ok(checks) else None
     ui, round_no = await ui_review(orch, p, ws, contracts, checks, round_no)
     if ui.get("rechecked"):
         checks = ui.pop("rechecked")
+    if working and not build_ok(checks):
+        orch.status(p, "The design fixes broke the build: going back to the last working version...")
+        ws.restore(working)
+        checks = await verify(ws, orch.store.dir(p.id))
+        ui["rolled_back"] = True
+        ui["skipped"] = "the design fixes broke the build, so they were rolled back to the last working version"
     ok = all(c["ok"] for c in checks)
     result = {"status": "working" if ok else ("partial" if any(c["ok"] for c in checks) else "broken"),
               "build_ok": build_ok(checks), "checks": checks, "fixed": fixes,
@@ -595,9 +612,11 @@ async def run(orch: "Orchestrator", p: Project) -> None:
                    + f". {last.get('first_impression', '')}")
     elif ui.get("skipped"):
         ui_line = f"\n\nDesign review skipped: {ui['skipped']}"
+    if ui.get("rolled_back") and ui.get("rounds"):
+        ui_line += "\n\nThe design fixes broke the build, so I rolled them back to the last working version."
     head = (f"**Build finished**: {done}/{len(tasks)} tasks done in {round_no} rounds. "
             if result["build_ok"] else
-            f"**The build still fails** after {cycles} repair pass{'es' if cycles != 1 else ''}, so I have not deployed "
+            f"**The build still fails** after {used} repair pass{'es' if used != 1 else ''}, so I have not deployed "
             f"it ({done}/{len(tasks)} tasks done in {round_no} rounds). Send a message to make me try again. ")
     orch.say(
         p,
@@ -606,6 +625,11 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         + ui_line,
         kind="build",
     )
+
+
+def failure_signature(checks: list[dict[str, Any]]) -> tuple:
+    """What is failing, and how (the end of each failing build check's output): equal means no progress."""
+    return tuple(sorted((c["name"], c["output"][-400:]) for c in checks if acceptance.is_build_check(c) and not c["ok"]))
 
 
 def build_ok(checks: list[dict[str, Any]]) -> bool:
@@ -645,7 +669,7 @@ async def recover_failed_tasks(orch: "Orchestrator", p: Project, ws: Workspace, 
 
 
 async def integrate(orch: "Orchestrator", p: Project, ws: Workspace, contracts: list[str], round_no: int,
-                    label: str, iterations: int | None = None
+                    label: str, iterations: int | None = None, note: str = "", max_steps: int | None = None
                     ) -> tuple[list[dict[str, Any]], list[str], int, list[dict[str, Any]]]:
     """Verify; while checks fail, an integrator agent fixes them.
 
@@ -671,9 +695,10 @@ async def integrate(orch: "Orchestrator", p: Project, ws: Workspace, contracts: 
             name=f"integrator{label.strip().replace(' ', '-')}:{it}", role="coder", system=INTEGRATOR,
             task=f"## Plan\n{json.dumps({k: plan.get(k) for k in ('summary', 'stack', 'run', 'ui')})[:4000]}\n\n"
                  + (f"## Contracts (binding)\n{md[:6000]}\n" if md else "")
+                 + (f"## Earlier attempts\n{note}\n\n" if note else "")
                  + f"## Failing checks\n" + "\n\n".join(f"### {c['name']}\n$ {c['cmd']}\n{c['output'][-3000:]}" for c in failed)
                  + f"\n\n## Interfaces\n" + "\n".join(contracts)[-4000:] + f"\n\n## Files\n{json.dumps(ws.tree())}",
-            tools=ws.tools("integrator"), max_steps=20 if acceptance.acceptance_failed(failed) else 16,
+            tools=ws.tools("integrator"), max_steps=max_steps or (20 if acceptance.acceptance_failed(failed) else 16),
             result_hint='{"summary": "...", "fixed": [...], "disputed": [{"test": "...", "reason": "..."}]}')
         [res] = await run_round(orch, p, Stage.DEVELOP, round_no, [spec])
         fixes += [str(x) for x in res.get("fixed", [])]
