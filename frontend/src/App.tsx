@@ -4,6 +4,7 @@ import { Chat } from "./components/Chat";
 import { Login } from "./components/Login";
 import { Notifications } from "./components/Notifications";
 import { People } from "./components/People";
+import { EdgeHandle } from "./components/EdgeHandle";
 import { SidePanel } from "./components/SidePanel";
 import { StageBar } from "./components/StageBar";
 import { STAGE_LABEL, type AuthState, type ProjectSummary } from "./types";
@@ -78,9 +79,9 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
     if (id === active) { setActive(null); localStorage.removeItem("pocmaker.active"); }
     await reload();
   };
-  // Two side panels, each with one standard toggle in the channel header (same place at every window size):
-  // the channel list on the left, details (brief, survey, plan, agents, deploy, files) on the right. Wide windows:
-  // they sit beside the chat and the choice is remembered. Narrow windows: they slide in over it.
+  // Two side panels, each with a handle («/») at the vertical middle of its edge, there at every window size: the
+  // channel list on the left, details (brief, survey, plan, agents, deploy, files) on the right. Wide windows: they
+  // sit beside the chat and the choice is remembered. Narrow windows: they slide in over it.
   const narrow = useNarrow();
   const [details, setDetails] = usePersisted("pocmaker.details", window.innerWidth > 1180);
   const [navCollapsed, setNavCollapsed] = usePersisted("pocmaker.navCollapsed", false);
@@ -99,12 +100,10 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
   }, []);
   const me = auth.user;
   const repoUrl = (project?.repo as { url?: string } | null | undefined)?.url;
-  const navToggle = (cls: string) => (
-    <button className={`panel-toggle ${cls} ${navShown ? "on" : ""}`} onClick={toggleNav} aria-pressed={navShown}
-      aria-label={navShown ? "Hide channel list" : "Show channel list"} title={navShown ? "Hide channel list" : "Show channel list"}>
-      <PanelIcon side="left" open={navShown} />
-    </button>
+  const navHandle = (
+    <EdgeHandle side="left" open={navShown} onClick={toggleNav} label={navShown ? "Hide channel list" : "Show channel list"} />
   );
+  const detailsTitle = "details: brief, survey, plan, agents, deploy, files";
 
   return (
     <div className={`app ${navOpen ? "nav-open" : ""} ${navCollapsed ? "nav-collapsed" : ""}`}>
@@ -166,8 +165,8 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
 
       {project ? (
         <main className="main">
+          {navHandle}
           <header className="chan-head">
-            {navToggle("left")}
             <div className="chan-title">
               <div className="chan-name"><span className="hash">#</span>{slug(project.name)}</div>
               <span className="chan-divider" />
@@ -180,23 +179,21 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
               {repoUrl && <a className="repo-link" href={repoUrl} target="_blank" rel="noreferrer">⎇ Bitbucket</a>}
               {me && <People project={project} me={me} />}
               <Notifications project={project} />
-              <button className={`panel-toggle right ${detailsShown ? "on" : ""}`} onClick={toggleDetails} aria-pressed={detailsShown}
-                aria-label={detailsShown ? "Hide details" : "Show details"}
-                title={`${detailsShown ? "Hide" : "Show"} details: brief, survey, plan, agents, deploy, files`}>
-                <PanelIcon side="right" open={detailsShown} />
-              </button>
             </div>
           </header>
           <StageBar project={project} />
           <div className={`work ${detailsShown && !narrow ? "with-details" : ""}`}>
             <Chat project={project} me={me} />
-            {detailsShown && <SidePanel project={project} className={narrow ? "drawer" : ""} />}
+            {detailsShown
+              ? <SidePanel project={project} className={narrow ? "drawer" : ""}
+                  handle={<EdgeHandle side="right" open onClick={toggleDetails} label="Hide details" title={`Hide ${detailsTitle}`} />} />
+              : <EdgeHandle side="right" open={false} onClick={toggleDetails} label="Show details" title={`Show ${detailsTitle}`} />}
           </div>
           {narrow && detailsOpen && <div className="details-scrim" onClick={() => setDetailsOpen(false)} />}
         </main>
       ) : (
         <main className="main landing">
-          {!navShown && navToggle("floating")}
+          {navHandle}
           <div className="hero">
             <div className="hero-mark">◆</div>
             <h1>POC Maker</h1>
@@ -207,18 +204,6 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
         </main>
       )}
     </div>
-  );
-}
-
-/** Standard "toggle side panel" icon: a window with its left or right strip filled while that panel is open. */
-function PanelIcon({ side, open }: { side: "left" | "right"; open: boolean }) {
-  const x = side === "left" ? 3 : 15;
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      {open && <rect x={x} y="3" width="6" height="18" rx="2" fill="currentColor" stroke="none" opacity="0.45" />}
-      <path d={side === "left" ? "M9 3v18" : "M15 3v18"} />
-    </svg>
   );
 }
 

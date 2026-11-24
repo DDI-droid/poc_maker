@@ -570,3 +570,16 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
 .chan-wrap:hover .chan .stage-dot, .chan-wrap:hover .chan .badge, .chan-wrap:hover .chan .spinner { visibility: hidden; }
 @media (hover: none) { .chan-del { opacity: .7; pointer-events: auto; } }
 .chan-wrap:hover .chan { background: var(--sidebar-hover); color: var(--text); }
+
+/* ===== Edge handles: a slim tab with double chevrons at the vertical middle of each side panel's edge ===== */
+.main, .work, .side { position: relative; }
+.edge-handle { position: absolute; top: 50%; transform: translateY(-50%); z-index: 6; display: grid; place-items: center;
+  width: 20px; height: 72px; padding: 0; border: 0; background: #2b2d31; color: #b5bac1; cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .3), 0 2px 10px rgba(0, 0, 0, .3); transition: background .12s, color .12s; }
+.edge-handle:hover { background: #5865f2; color: #fff; }
+.edge-handle:focus-visible { outline: 2px solid #5865f2; outline-offset: 2px; }
+.edge-handle svg { width: 16px; height: 16px; }
+.edge-handle.left { left: 0; border-radius: 0 10px 10px 0; }
+.edge-handle.right { right: 0; border-radius: 10px 0 0 10px; }
+.side > .edge-handle.right { right: auto; left: -20px; }
+
