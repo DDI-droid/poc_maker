@@ -129,3 +129,33 @@ async def test_a_live_change_that_breaks_the_build_keeps_the_running_version(tmp
     await live.change(orch, p)
     assert deployed == [] and p.stage == Stage.LIVE and p.deployment["status"] == "running"
     assert "previous version is still running" in p.messages[-1].content
+
+
+def test_missing_requirements_are_generated_from_the_backends_imports(tmp_path):
+    """box1 live test: no requirements.txt, so `fastapi` was never installed and the backend import failed through
+    two repair passes."""
+    root = tmp_path / "ws"
+    (root / "app" / "routers").mkdir(parents=True)
+    (root / "app" / "main.py").write_text(
+        "import os, json\nfrom fastapi import FastAPI, UploadFile, File\nfrom app.routers import invoices\n"
+        "from .db import init\nimport httpx\nimport yaml\napp = FastAPI()\n", encoding="utf-8")
+    (root / "app" / "db.py").write_text("import sqlite3\nfrom dateutil import parser\n", encoding="utf-8")
+    (root / "app" / "routers" / "invoices.py").write_text("from pydantic import BaseModel\n", encoding="utf-8")
+    written = develop.ensure_requirements(root)
+    pkgs = (root / "requirements.txt").read_text(encoding="utf-8").split()
+    assert pkgs[:2] == ["fastapi", "uvicorn[standard]"]
+    assert {"httpx", "pyyaml", "python-dateutil", "pydantic", "python-multipart"} <= set(pkgs)
+    assert not {"os", "json", "sqlite3", "app", "routers", "db", "invoices"} & set(pkgs)  # stdlib and local modules
+    assert "httpx" in written
+    assert develop.ensure_requirements(root) is None  # never overwrites an existing file
+
+
+def test_the_plan_always_gives_requirements_txt_to_a_task():
+    from pocmaker.stages import plan as plan_mod
+
+    p = plan_mod.normalise({"tasks": [
+        {"id": "t1", "title": "ui", "files": ["frontend/src/App.tsx"]},
+        {"id": "t2", "title": "api", "files": ["app/main.py", "app/api.py"]}]})
+    assert "requirements.txt" in next(t for t in p["tasks"] if t["id"] == "t2")["files"]
+    owned = plan_mod.normalise({"tasks": [{"id": "t1", "title": "api", "files": ["app/main.py", "requirements.txt"]}]})
+    assert owned["tasks"][0]["files"].count("requirements.txt") == 1

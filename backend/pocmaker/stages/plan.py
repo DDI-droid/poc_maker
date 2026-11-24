@@ -129,6 +129,13 @@ def normalise(plan: dict[str, Any]) -> dict[str, Any]:
     plan.setdefault("architecture", [])
     plan.setdefault("run", {"port": 8000})
     plan.setdefault("acceptance", [])
+    # requirements.txt must belong to someone (box1 live test: no task owned it, so no dependency was ever declared):
+    # the task that owns app/main.py, else the first backend task.
+    if tasks and not any("requirements.txt" in t.get("files", []) for t in tasks):
+        owner = next((t for t in tasks if "app/main.py" in t.get("files", [])), None) or \
+            next((t for t in tasks if any(str(f).startswith("app/") for f in t.get("files", []))), None)
+        if owner is not None:
+            owner["files"] = [*owner.get("files", []), "requirements.txt"]
     # AI features need the model choice + key flow even when the planner forgets to list the key (box1 live test:
     # stack.ai described a chat-model call, an "Explain flags AI proxy" task existed, but "secrets" was missing).
     if not isinstance(plan.get("secrets"), list):
