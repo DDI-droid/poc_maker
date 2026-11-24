@@ -133,8 +133,9 @@ def test_credentials_come_from_the_environment_and_never_reach_agent_commands(mo
     for k in ("BITBUCKET_ACCESS_TOKEN", "BITBUCKET_EMAIL", "BITBUCKET_API_TOKEN"):
         monkeypatch.delenv(k, raising=False)
     assert BitbucketConnector.auth_from_env() is None
-    monkeypatch.setenv("BITBUCKET_EMAIL", "me@example.com")
     monkeypatch.setenv("BITBUCKET_API_TOKEN", "api-tok")
+    assert BitbucketConnector.auth_from_env() == {"Authorization": "Bearer api-tok"}  # no email needed
+    monkeypatch.setenv("BITBUCKET_EMAIL", "me@example.com")
     expected = "Basic " + base64.b64encode(b"me@example.com:api-tok").decode()
     assert BitbucketConnector.auth_from_env() == {"Authorization": expected}
     monkeypatch.setenv("BITBUCKET_ACCESS_TOKEN", "repo-tok")

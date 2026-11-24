@@ -1,7 +1,8 @@
 """Publish each POC to DPA's Bitbucket: a repo per POC, `main` for the first live build, a branch + pull request per change.
 
-- First time a POC goes live: create a private repo `poc-<name>-<id>` (in POCMAKER_BITBUCKET_PROJECT when set) and push
-  the code to `main`.
+- First time a POC goes live: create a new private repo `poc-<name>-<id>` and push the code to `main`. The repo goes
+  in a new Bitbucket project for that POC (DPA's convention; needs admin:project:bitbucket), or in
+  POCMAKER_BITBUCKET_PROJECT when that is set.
 - After each live change: commit to a branch `change/<n>-<title>`, push it, open a pull request into `main`, and ask in
   chat whether to merge it ("Merge into main" merges the PR through the API; it can also be merged in Bitbucket).
 
@@ -120,11 +121,29 @@ class Publisher:
             if self._client is None:
                 await client.aclose()
 
-    async def _create_repo(self, slug: str) -> str:
+    def project_key_for_poc(self) -> str:
+        """A Bitbucket project key for this POC: letters/digits, starting with a letter (e.g. PIT2E9A)."""
+        initials = "".join(w[0] for w in re.findall(r"[A-Za-z]+", self.p.name)[:4]).upper()
+        return ("P" + initials + re.sub(r"[^A-Z0-9]", "", self.p.id.upper())[-4:])[:10]
+
+    async def _create_project(self) -> tuple[str | None, str]:
+        """DPA files each POC under its own Bitbucket project ("Yes Bank POC", "americana_poc", ...): create one.
+        Returns (key, note); key None when Bitbucket refuses (e.g. the token lacks admin:project:bitbucket)."""
+        key = self.project_key_for_poc()
+        r = await self._api("POST", f"/workspaces/{self.workspace}/projects", {
+            "name": f"{self.p.name} (POC)"[:100], "key": key, "is_private": True,
+            "description": ((self.p.brief.one_liner if self.p.brief else "") or self.p.name)[:250]})
+        if r.status_code < 400:
+            return key, ""
+        log.warning("bitbucket project not created: HTTP %s %s", r.status_code, r.text[:200])
+        return None, (f"Bitbucket didn't let me create a project for it (HTTP {r.status_code}; the token needs "
+                      "admin:project:bitbucket), so the repo is in the workspace's default project.")
+
+    async def _create_repo(self, slug: str, project: str | None) -> str:
         body: dict[str, Any] = {"scm": "git", "is_private": True,
                                 "description": ((self.p.brief.one_liner if self.p.brief else "") or self.p.name)[:250]}
-        if self.project_key:
-            body["project"] = {"key": self.project_key}
+        if project:
+            body["project"] = {"key": project}
         r = await self._api("POST", f"/repositories/{self.workspace}/{slug}", body)
         if r.status_code >= 400:
             raise RuntimeError(f"Bitbucket refused to create {self.workspace}/{slug} (HTTP {r.status_code}): {r.text[:300]}")
@@ -151,10 +170,13 @@ class Publisher:
     async def publish_initial(self) -> dict[str, Any]:
         slug = f"poc-{slugify(self.p.name)}-{self.p.id[-6:]}"
         await asyncio.to_thread(self._ensure_repo)
-        url = await self._create_repo(slug)
+        # A shared project when POCMAKER_BITBUCKET_PROJECT is set; otherwise a new project for this POC.
+        project, note = (self.project_key, "") if self.project_key else await self._create_project()
+        url = await self._create_repo(slug, project)
         await asyncio.to_thread(self._commit, f"POC Maker: first live build of {self.p.name}")
         await asyncio.to_thread(self.git, "push", "-q", self.remote_url(slug), "HEAD:refs/heads/main", auth=True)
-        repo = {"provider": "bitbucket", "workspace": self.workspace, "slug": slug, "url": url, "changes": 0, "prs": []}
+        repo = {"provider": "bitbucket", "workspace": self.workspace, "slug": slug, "url": url, "project": project,
+                "changes": 0, "prs": [], "note": note}
         self.p.repo = repo
         return repo
 
@@ -188,8 +210,10 @@ async def publish(orch: "Orchestrator", p: Project, title: str = "", summary: st
         if not p.repo:
             orch.status(p, "Publishing the POC to Bitbucket...")
             repo = await pub.publish_initial()
-            orch.say(p, f"**Published to Bitbucket**: [{repo['workspace']}/{repo['slug']}]({repo['url']}) (branch "
-                        "`main`). Every change from now on goes to its own branch with a pull request.", kind="git")
+            where = f" in project `{repo['project']}`" if repo.get("project") else ""
+            orch.say(p, f"**Published to Bitbucket**: its own repo [{repo['workspace']}/{repo['slug']}]({repo['url']}){where} "
+                        "(branch `main`). Every change from now on goes to its own branch with a pull request."
+                        + (f" {repo['note']}" if repo.get("note") else ""), kind="git")
         else:
             orch.status(p, "Pushing this change to its own Bitbucket branch...")
             entry = await pub.publish_change(title or "change", summary)

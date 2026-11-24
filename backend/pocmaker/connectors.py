@@ -153,6 +153,8 @@ class BitbucketConnector(Connector):
         email, tok = os.environ.get("BITBUCKET_EMAIL"), os.environ.get("BITBUCKET_API_TOKEN")
         if email and tok:
             return {"Authorization": "Basic " + base64.b64encode(f"{email}:{tok}".encode()).decode()}
+        if tok:  # Atlassian: Bearer authentication works for API tokens without the account email
+            return {"Authorization": f"Bearer {tok}"}
         return None
 
     def describe(self) -> dict[str, Any]:

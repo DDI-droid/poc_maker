@@ -124,3 +124,35 @@ async def test_a_bitbucket_failure_is_reported_not_fatal(setup, monkeypatch):
     await gitpush.publish(orch, p)  # does not raise
     assert p.repo is None and p.messages[-1].meta.get("error") and "HTTP 403" in p.messages[-1].content
     assert TOKEN not in p.messages[-1].content
+
+
+async def test_without_a_shared_project_each_poc_gets_its_own_project(setup, monkeypatch):
+    orch, p, ws, remote, calls = setup
+    s = gitpush._settings().model_copy(update={"bitbucket_project": None})
+    monkeypatch.setattr(gitpush, "_settings", lambda: s)
+    await gitpush.publish(orch, p)
+    method, path, body, _ = calls[0]
+    assert (method, path) == ("POST", "/2.0/workspaces/dpa/projects") and body["is_private"] is True
+    key = body["key"]
+    assert key[0] == "P" and key.isalnum() and key.isupper() and body["name"] == "Invoice Tracker (POC)"
+    repo_call = calls[1]
+    assert repo_call[1] == f"/2.0/repositories/dpa/{p.repo['slug']}" and repo_call[2]["project"] == {"key": key}
+    assert p.repo["project"] == key and f"in project `{key}`" in p.messages[-1].content
+
+
+async def test_if_bitbucket_refuses_a_new_project_the_repo_is_still_created(setup, monkeypatch):
+    orch, p, ws, remote, calls = setup
+    s = gitpush._settings().model_copy(update={"bitbucket_project": None})
+    monkeypatch.setattr(gitpush, "_settings", lambda: s)
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.path)
+        if req.url.path.endswith("/projects"):
+            return httpx.Response(403, json={"error": {"message": "admin:project scope missing"}})
+        return httpx.Response(200, json={"links": {"html": {"href": "https://bitbucket.org/dpa/x"}}})
+
+    monkeypatch.setattr(gitpush.httpx, "AsyncClient", lambda **kw: REAL_CLIENT(transport=httpx.MockTransport(handler)))
+    await gitpush.publish(orch, p)
+    assert p.repo and p.repo["project"] is None and files_on(remote, "main")
+    assert "admin:project:bitbucket" in p.messages[-1].content and not p.messages[-1].meta.get("error")
