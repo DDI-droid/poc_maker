@@ -22,12 +22,15 @@ SECRETS = ("BITBUCKET_API_TOKEN", "BITBUCKET_ACCESS_TOKEN", "BITBUCKET_EMAIL", "
            "MIMO_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")
 
 
+_get_settings = config.get_settings  # the real, cached function (some tests swap config.get_settings out)
+
+
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch):
     for k, v in NEUTRAL.items():
         monkeypatch.setenv(k, v)
     for k in SECRETS:
         monkeypatch.delenv(k, raising=False)
-    config.get_settings.cache_clear()
+    _get_settings.cache_clear()
     yield
-    config.get_settings.cache_clear()
+    _get_settings.cache_clear()

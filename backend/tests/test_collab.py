@@ -93,7 +93,7 @@ def test_my_agent_can_read_and_post_in_a_shared_poc_but_not_more(app):
 
 def test_without_login_everything_works_as_before(tmp_path, monkeypatch):
     monkeypatch.setenv("POCMAKER_DATA_DIR", str(tmp_path))
-    monkeypatch.delenv("POCMAKER_AUTH_REQUIRED", raising=False)
+    monkeypatch.setenv("POCMAKER_AUTH_REQUIRED", "false")  # explicit: a deployment .env may turn it on
     config.get_settings.cache_clear()
     from pocmaker import api
 
