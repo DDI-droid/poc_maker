@@ -274,13 +274,19 @@ def attempt_feedback(problem: str, run: AgentRun, missing: list[str]) -> str:
 
 
 def missing_files(ws: Workspace, task: dict[str, Any]) -> list[str]:
+    """Owned paths not yet on disk. A directory entry ('data/invoices/') counts once it holds a non-empty file (box1
+    live test: a task listing a folder could never finish, was nudged to 'write data/invoices/' for 10 steps, and
+    failed although it had written its code)."""
     out = []
     for f in task.get("files", []):
         try:
             p = ws.resolve(f)
         except PermissionError:
             continue
-        if not p.is_file() or p.stat().st_size == 0:
+        if str(f).endswith("/") or p.is_dir():
+            if not (p.is_dir() and any(x.is_file() and x.stat().st_size > 0 for x in p.rglob("*"))):
+                out.append(f)
+        elif not p.is_file() or p.stat().st_size == 0:
             out.append(f)
     return out
 

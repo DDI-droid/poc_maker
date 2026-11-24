@@ -158,3 +158,16 @@ def test_coder_deadline_comes_by_step_six_on_big_tasks(tmp_path):
     task["files"] = [f"frontend/src/f{i}.tsx" for i in range(10)]
     spec = develop.coder_spec(p, task, ws, [])
     assert spec.max_steps == 38 and spec.checkpoint(5, 38) is None and "f0.tsx" in spec.checkpoint(6, 38)
+
+
+def test_a_folder_in_a_tasks_files_counts_once_it_has_files(tmp_path):
+    """box1 live test: t1 listed 'data/invoices/'; it could never count as written, so the task failed."""
+    ws = Workspace(tmp_path / "ws")
+    task = {"id": "t1", "files": ["app/database.py", "data/invoices/"]}
+    (ws.root / "app").mkdir(parents=True)
+    (ws.root / "app/database.py").write_text("x = 1\n", encoding="utf-8")
+    assert develop.missing_files(ws, task) == ["data/invoices/"]
+    (ws.root / "data/invoices").mkdir(parents=True)
+    assert develop.missing_files(ws, task) == ["data/invoices/"]  # an empty folder isn't written yet
+    (ws.root / "data/invoices/INV-1001.txt").write_text("TAX INVOICE\n", encoding="utf-8")
+    assert develop.missing_files(ws, task) == []
