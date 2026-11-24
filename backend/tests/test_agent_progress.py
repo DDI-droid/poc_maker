@@ -2,6 +2,7 @@
 and trying to install packages, then ran out with 3 of 4 owned files unwritten, on every attempt), and what an
 agent did must be recorded (no transcript existed to diagnose that)."""
 
+import json
 from types import SimpleNamespace as NS
 
 from pocmaker.agents import AgentSpec, Tool, obj, run_agent
@@ -88,3 +89,72 @@ async def test_run_tool_timeout_is_seconds_and_capped(tmp_path, monkeypatch):
     await run_tool.fn({"command": "ls"})
     await run_tool.fn({"command": "ls", "timeout": "soon"})
     assert seen == [900.0, 180.0, 180.0]
+
+
+async def test_repeated_identical_calls_get_a_short_answer_not_the_same_output_again():
+    """box1 live test: an agent re-read contracts.json and re-listed empty folders for 16 steps (468k tokens)."""
+    reads = []
+
+    async def read(a):
+        reads.append(a["path"])
+        return "x" * 5000
+
+    llm = ScriptedLLM([("read_file", {"path": "contracts.json"}), ("read_file", {"path": "contracts.json"}),
+                       ("finish", {"result": {"summary": "done"}})])
+    spec = AgentSpec(name="dev:t6", role="coder", system="s", task="t", max_steps=5,
+                     tools=[Tool("read_file", "read", obj({"path": {"type": "string"}}), read)])
+    await run_agent(NS(llm=llm), Project(name="p"), spec,
+                    AgentRun(stage=Stage.DEVELOP, round=1, name="dev:t6", role="coder", task="t"))
+    tool_msgs = [m for m in llm.seen[2] if m["role"] == "tool"]
+    assert len(tool_msgs[0]["content"]) == 5000
+    assert "same result as your identical read_file call at step 1" in tool_msgs[1]["content"]
+
+
+async def test_at_most_eight_tool_calls_run_per_step_and_every_call_is_answered():
+    ran = []
+
+    async def ls(a):
+        ran.append(a["path"])
+        return []
+
+    class ManyCalls(ScriptedLLM):
+        async def chat(self, role, messages, **kw):
+            self.seen.append([dict(m) for m in messages])
+            if len(self.seen) == 1:
+                return ChatResult(content="", tool_calls=[ToolCall(id=f"c{i}", name="list_files", arguments={"path": f"d{i}"})
+                                                          for i in range(12)])
+            return ChatResult(content="", tool_calls=[ToolCall(id="f", name="finish", arguments={"result": {}})])
+
+    llm = ManyCalls([])
+    spec = AgentSpec(name="dev:t6", role="coder", system="s", task="t", max_steps=3,
+                     tools=[Tool("list_files", "ls", obj({"path": {"type": "string"}}), ls)])
+    await run_agent(NS(llm=llm), Project(name="p"), spec,
+                    AgentRun(stage=Stage.DEVELOP, round=1, name="dev:t6", role="coder", task="t"))
+    answers = [m for m in llm.seen[1] if m["role"] == "tool"]
+    assert len(ran) == 8 and len(answers) == 12 and {m["tool_call_id"] for m in answers} == {f"c{i}" for i in range(12)}
+    assert all(m["content"].startswith("skipped") for m in answers[8:])
+
+
+def test_context_is_compacted_before_it_outgrows_the_budget(monkeypatch):
+    from pocmaker import agents
+
+    monkeypatch.setattr(agents, "CONTEXT_CHARS", 40_000)
+    big = "y" * 3000
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
+    for i in range(12):
+        msgs.append({"role": "assistant", "content": "", "tool_calls": [{"id": f"w{i}", "type": "function", "function": {
+            "name": "write_file", "arguments": json.dumps({"path": f"f{i}.py", "content": big})}}]})
+        msgs.append({"role": "tool", "tool_call_id": f"w{i}", "name": "write_file", "content": big})
+    agents._compact(msgs)
+    assert sum(agents._size(m) for m in msgs) <= 40_000  # was ~73k
+    assert msgs[1]["content"] == "task" and msgs[-1]["content"] == big  # task and recent messages kept
+    assert "removed to keep the context small" in msgs[3]["content"]
+    old_args = json.loads(msgs[2]["tool_calls"][0]["function"]["arguments"])
+    assert old_args["path"] == "f0.py" and old_args["content"].startswith("<3000 chars")  # still valid JSON
+
+
+def test_coder_deadline_comes_by_step_six_on_big_tasks(tmp_path):
+    p, task, ws = _task_ws(tmp_path)
+    task["files"] = [f"frontend/src/f{i}.tsx" for i in range(10)]
+    spec = develop.coder_spec(p, task, ws, [])
+    assert spec.max_steps == 38 and spec.checkpoint(5, 38) is None and "f0.tsx" in spec.checkpoint(6, 38)

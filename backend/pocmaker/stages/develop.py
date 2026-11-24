@@ -241,7 +241,9 @@ def coder_spec(p: Project, task: dict[str, Any], ws: Workspace, contracts: list[
     max_steps = max(14, 8 + 3 * len(owned))
 
     def checkpoint(step: int, total: int) -> str | None:
-        if step < total // 2 or step >= total:
+        # From step 6 at the latest (box1 live test: a 10-file task with a 38-step budget looped on reads until its
+        # context overflowed at step 17, before a halfway nudge at step 19).
+        if step < min(total // 2, 6) or step >= total:
             return None
         missing = missing_files(ws, task)
         if not missing:

@@ -11,6 +11,7 @@ its best assumption; with blocking=True the agent waits for the answer (other ag
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
@@ -128,6 +129,7 @@ async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: Agen
     )
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}, {"role": "user", "content": spec.task}]
     schemas = [t.schema() for t in tools.values()]
+    seen: dict[str, tuple[int, str]] = {}  # identical tool call -> (step, digest of its result)
 
     for step in range(spec.max_steps):
         run.steps = step + 1
@@ -161,10 +163,15 @@ async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: Agen
         messages.append({"role": "assistant", "content": res.content or "", "tool_calls": [
             {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}} for c in calls
         ]})
-        for c in calls:
+        for i, c in enumerate(calls):
             if c.name == "finish":
                 result = c.arguments.get("result", c.arguments)
                 return result if isinstance(result, dict) else {"summary": str(result)}
+            if i >= MAX_CALLS_PER_STEP:  # every tool_call id still gets an answer
+                messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content":
+                                 f"skipped: at most {MAX_CALLS_PER_STEP} tool calls per step; call it next step if you "
+                                 "still need it."})
+                continue
             tool = tools.get(c.name)
             try:
                 out = await tool.fn(c.arguments) if tool else f"error: unknown tool {c.name}"
@@ -173,8 +180,59 @@ async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: Agen
             entry = f"{step + 1}: {c.name} {_brief_args(c.arguments)} -> {_first_line(out)}"
             log.info("agent %s %s", spec.name, entry)
             _trail(run, entry)
-            messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": _clip(out)})
+            content = _clip(out)
+            key = f"{c.name}:{json.dumps(c.arguments, sort_keys=True, default=str)}"
+            digest = hashlib.sha1(content.encode("utf-8", "replace")).hexdigest()
+            if c.name not in WRITE_TOOLS and key in seen and seen[key][1] == digest:
+                # box1 live test: an agent re-read the same files and re-listed the same empty folders for 16 steps
+                # until its context hit the model's limit. The same answer again adds nothing.
+                content = (f"(same result as your identical {c.name} call at step {seen[key][0]}: nothing changed. "
+                           "Don't repeat calls; use what you already have and write your files.)")
+            else:
+                seen[key] = (step + 1, digest)
+            messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": content})
+        _compact(messages)
     return {"summary": "agent ran out of steps", "incomplete": True}
+
+
+MAX_CALLS_PER_STEP = 8
+WRITE_TOOLS = {"write_file", "edit_file", "finish", "ask_user"}
+# Conversation size budget (characters). Past it, the oldest tool outputs and the bodies of files already written are
+# replaced by short placeholders (the files are on disk; the agent can read them again). Keeps every agent well inside
+# any model's context window (box1 live test: one agent reached 468k tokens of mimo's 500k).
+CONTEXT_CHARS = 360_000
+KEEP_RECENT = 8  # messages at the end that are never compacted
+
+
+def _size(m: dict[str, Any]) -> int:
+    n = len(m.get("content") or "")
+    for tc in m.get("tool_calls") or []:
+        n += len(tc["function"].get("arguments") or "")
+    return n
+
+
+def _compact(messages: list[dict[str, Any]]) -> None:
+    total = sum(_size(m) for m in messages)
+    if total <= CONTEXT_CHARS:
+        return
+    target = CONTEXT_CHARS * 2 // 3
+    for m in messages[2:-KEEP_RECENT]:  # keep the system prompt and the task
+        if total <= target:
+            break
+        before = _size(m)
+        if m["role"] == "tool" and len(m.get("content") or "") > 300:
+            m["content"] = "[earlier tool output removed to keep the context small; call the tool again if you need it]"
+        elif m["role"] == "assistant":
+            for tc in m.get("tool_calls") or []:
+                try:
+                    args = json.loads(tc["function"]["arguments"] or "{}")
+                except ValueError:
+                    continue
+                if isinstance(args, dict) and isinstance(args.get("content"), str) and len(args["content"]) > 300:
+                    args["content"] = f"<{len(args['content'])} chars, written to {args.get('path', 'the file')}>"
+                    tc["function"]["arguments"] = json.dumps(args)
+        total -= before - _size(m)
+    log.info("agent context compacted to %d chars", total)
 
 
 TRAIL_MAX = 40
