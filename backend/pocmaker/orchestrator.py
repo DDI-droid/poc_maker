@@ -116,7 +116,10 @@ class Orchestrator:
             if m.role == "system":
                 continue
             files = ", ".join(att[i].filename for i in m.attachments if i in att)
-            lines.append(f"{m.role.upper()}: {m.content}" + (f"  [attached: {files}]" if files else ""))
+            who = m.role.upper()
+            if m.role == "user" and (a := m.meta.get("author")):  # several people (and their agents) share a POC
+                who = f"USER ({a.get('name', '')})"
+            lines.append(f"{who}: {m.content}" + (f"  [attached: {files}]" if files else ""))
         return "\n".join(lines)
 
     def attachment_digests(self, p: Project, per_file: int = 4000, budget: int = 160_000) -> str:
@@ -178,9 +181,11 @@ class Orchestrator:
         self.save(p)
         return out
 
-    async def user_message(self, pid: str, text: str, attachment_ids: list[str]) -> Message:
+    async def user_message(self, pid: str, text: str, attachment_ids: list[str],
+                           author: dict[str, str] | None = None) -> Message:
+        """A message from the user, a colleague the POC is shared with, or one of their agents (author)."""
         p = self._project(pid)
-        m = Message(role="user", content=text, attachments=attachment_ids)
+        m = Message(role="user", content=text, attachments=attachment_ids, meta={"author": author} if author else {})
         p.messages.append(m)
         self.save(p, broadcast=False)
         self.bus.publish(pid, "message", message=m.model_dump())
@@ -287,4 +292,6 @@ def summary(p: Project) -> dict:
         "updated_at": p.updated_at,
         "open_questions": sum(1 for q in p.questions if q.answer is None),
         "deployment": p.deployment,
+        "owner": p.owner,
+        "shared": bool(p.members),
     }

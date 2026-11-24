@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     sutradhar_base_url: str = "http://10.204.240.167:8888/v1"
     sutradhar_model: str = "mimo-v2.6-flash"
     sutradhar_key_required: bool = False
+    # Login and collaboration (auth.py). Off: single-user, every request is the local user (tests, scripted runs).
+    # On: users sign up / log in; each POC is visible to its owner and the colleagues it is shared with.
+    auth_required: bool = False
+    allow_signup: bool = True
+    secure_cookies: bool = False  # true behind HTTPS
     # GitHub research (search_github / github_repo tools, GitHub as a survey source, cloning a GitHub base).
     # Off for now: not finished, and unauthenticated search hits GitHub's rate limit. POCMAKER_GITHUB_ENABLED=true.
     github_enabled: bool = False
