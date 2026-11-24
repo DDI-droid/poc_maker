@@ -10,6 +10,7 @@ export function People({ project, me }: { project: Project; me: User }) {
   const [email, setEmail] = useState("");
   const [agentName, setAgentName] = useState("claude-code");
   const [newToken, setNewToken] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -77,11 +78,13 @@ export function People({ project, me }: { project: Project; me: User }) {
           {newToken && (
             <div className="token-box">
               <div className="small"><b>Give this token to your agent</b> (shown once). It can read this POC's chat and post in it as {me.name}'s agent:</div>
-              <code className="token">{newToken}</code>
+              <code className="token" onClick={(e) => selectAll(e.currentTarget)} title="Click to select">{newToken}</code>
               <pre className="snippet">{`curl -H "Authorization: Bearer ${newToken}" ${base}/api/projects/${project.id}
 curl -H "Authorization: Bearer ${newToken}" -F text="your request" ${base}/api/projects/${project.id}/messages`}</pre>
-              <button className="link small" onClick={() => { navigator.clipboard?.writeText(newToken); }}>copy token</button>
-              <button className="link small" onClick={() => setNewToken(null)}>done</button>
+              <button className="link small" onClick={async () => { setCopied(await copyText(newToken)); }}>
+                {copied ? "Copied ✓" : "copy token"}
+              </button>
+              <button className="link small" onClick={() => { setNewToken(null); setCopied(false); }}>done</button>
             </div>
           )}
           {error && <div className="secret-error small">{error}</div>}
@@ -89,4 +92,36 @@ curl -H "Authorization: Bearer ${newToken}" -F text="your request" ${base}/api/p
       )}
     </div>
   );
+}
+
+/** Copy to the clipboard: the async API where the page is a secure context (HTTPS or localhost), else the older
+ * execCommand route, which also works over plain http (e.g. an SSH tunnel on another port or host name). */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to the fallback */
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  document.body.removeChild(ta);
+  return ok;
+}
+
+function selectAll(el: HTMLElement) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
 }

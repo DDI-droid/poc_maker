@@ -1,0 +1,33 @@
+"""Tests never touch real services or the machine's real configuration.
+
+config.py loads the repo's .env into the process environment, and on a deployment box that .env turns on login,
+the DPA Bitbucket connector and publishing, with real tokens. On box1 that made the suite create 9 real repos in
+DPA's Bitbucket (tests that drive a project to "live" published it) and fail 13 tests that expect login off. Every
+test now starts from neutral settings and no credentials; a test that needs a feature turns it on itself.
+"""
+
+import pytest
+
+from pocmaker import config
+
+NEUTRAL = {
+    "POCMAKER_AUTH_REQUIRED": "false",
+    "POCMAKER_BITBUCKET_PUSH": "false",
+    "POCMAKER_BITBUCKET_PROJECT_PER_POC": "false",
+    "POCMAKER_BITBUCKET_WORKSPACE": "",
+    "POCMAKER_BITBUCKET_PUSH_WORKSPACE": "",
+    "POCMAKER_BITBUCKET_PROJECT": "",
+}
+SECRETS = ("BITBUCKET_API_TOKEN", "BITBUCKET_ACCESS_TOKEN", "BITBUCKET_EMAIL", "OPENAI_API_KEY", "SUTRADHAR_API_KEY",
+           "MIMO_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(monkeypatch):
+    for k, v in NEUTRAL.items():
+        monkeypatch.setenv(k, v)
+    for k in SECRETS:
+        monkeypatch.delenv(k, raising=False)
+    config.get_settings.cache_clear()
+    yield
+    config.get_settings.cache_clear()
