@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import re
+
 from typing import TYPE_CHECKING
 
 from ..domain import Project, Stage
 from . import deploy, develop
+from .. import gitpush
 
 if TYPE_CHECKING:
     from ..orchestrator import Orchestrator
@@ -17,6 +20,12 @@ async def change(orch: "Orchestrator", p: Project) -> None:
         return
     if p.plan is None:
         orch.say(p, "There is no plan to change yet.")
+        return
+    # "merge it" in chat merges the open change pull request (the same as answering its question).
+    pending = [q for q in p.questions if q.topic == "git-merge" and q.answer is None]
+    if pending and any(re.search(r"\bmerge\b", m, re.I) for m in msgs):
+        q = orch.answer_question(p.id, pending[-1].id, "Merge into main")
+        await gitpush.on_answer(orch, p, q)
         return
     orch.status(p, "Turning your request into build tasks...")
     added = await develop._absorb(orch, p, msgs, [], 0)
@@ -39,3 +48,6 @@ async def change(orch: "Orchestrator", p: Project) -> None:
     orch.set_stage(p, Stage.DEPLOY)
     await deploy.run(orch, p)
     orch.set_stage(p, Stage.LIVE)
+    if (p.deployment or {}).get("status") == "running":
+        # The change goes to its own Bitbucket branch with a pull request (when publishing is on).
+        await gitpush.publish(orch, p, title=msgs[-1][:80], summary="\n\n".join(msgs)[:3000])

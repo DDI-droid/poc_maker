@@ -161,6 +161,8 @@ class Project(BaseModel):
     # owner (created before login existed, or with POCMAKER_AUTH_REQUIRED=false) is visible to every logged-in user.
     owner: str | None = None
     members: list[str] = Field(default_factory=list)
+    # Where the POC is published (gitpush.py): Bitbucket workspace/slug/url, change count and pull requests.
+    repo: dict[str, Any] | None = None
     # The model the POC's own AI features use, chosen by the user in chat (pocllm.py): provider, base_url, model.
     poc_llm: dict[str, str] = Field(default_factory=dict)
     error: str | None = None

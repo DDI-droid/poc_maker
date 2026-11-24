@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     # read:repository scope). Unset workspace: the dummy DPA catalog is used instead.
     bitbucket_workspace: str | None = None
     bitbucket_repos: str = "healthcare_poc,social_listening"
+    # Publish every POC to Bitbucket (gitpush.py): a repo per POC, main for the first live build, a branch + pull
+    # request per change. Same credentials; the token needs admin/write/read:repository and read/write:pullrequest.
+    bitbucket_push: bool = False
+    bitbucket_push_workspace: str | None = None  # default: bitbucket_workspace
+    bitbucket_project: str | None = None  # project key the POC repos go into
     # DPA's Sutradhar as a model choice for the POCs' own AI features (offered in chat next to OpenAI and any other
     # OpenAI-compatible endpoint). The URL must be reachable from the deployed POC. On-prem with no auth enforced, so
     # no key is asked unless sutradhar_key_required. Default: the vLLM head node, verified 2026-11-23 to accept the

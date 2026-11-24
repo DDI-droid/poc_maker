@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from . import auth, secrets
+from . import auth, gitpush, secrets
 from .auth import Actor
 from .config import get_settings
 from .llm import LLM
@@ -99,7 +99,7 @@ async def health():
     from . import sandbox
 
     return {"ok": True, "roles": llm.describe(), "providers": await llm.health(), "sandbox": sandbox.describe(),
-            "connectors": [c.describe() for c in orch().connectors]}
+            "connectors": [c.describe() for c in orch().connectors], "publish": gitpush.describe()}
 
 
 # ---------- login ----------
@@ -311,6 +311,10 @@ async def answer(pid: str, qid: str, body: Answer, actor: Actor = Depends(curren
         from . import docs
 
         await docs.on_answer(orch(), p, answered)
+    elif fresh and answered.topic == "git-merge":  # merge a change's pull request into main
+        from . import gitpush
+
+        await gitpush.on_answer(orch(), p, answered)
     return answered.model_dump()
 
 

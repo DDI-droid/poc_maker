@@ -52,6 +52,27 @@ With `POCMAKER_BITBUCKET_WORKSPACE` set, the survey's internal assets come from 
 `BITBUCKET_EMAIL` + `BITBUCKET_API_TOKEN` (Atlassian API token, scope `read:repository`) or `BITBUCKET_ACCESS_TOKEN`.
 Without a workspace the dummy catalog is used; with a workspace but no credentials there is no DPA connector at all.
 
+**Publishing (`POCMAKER_BITBUCKET_PUSH=true`).** The first time a POC goes live, POC Maker creates a private repo
+`poc-<name>-<id>` (in `POCMAKER_BITBUCKET_PROJECT`, a project key) and pushes the code to `main`. Each later change is
+pushed to its own branch `change/<n>-<title>` with a pull request; the chat asks whether to merge it (or say "merge it").
+The token then also needs `write:repository`, `admin:repository`, `read:pullrequest` and `write:pullrequest`. The git
+history lives in the project folder, outside the agents' workspace; dependencies, builds, databases, logs and the
+user's uploads (`data/uploads`) are never committed, and the token is never stored in git (`gitpush.py`).
+
+## Login and shared POCs
+
+`POCMAKER_AUTH_REQUIRED=true` turns on sign-in (users in `data/auth.db`, scrypt passwords, HttpOnly session cookie;
+`POCMAKER_ALLOW_SIGNUP` to close sign-up). A POC is visible to its owner and the colleagues it is shared with (People
+panel, by email); everyone sees the same chat, and every change request is planned into parallel tasks. **Add my
+agent** issues a personal token: the person's own agent (e.g. a Claude Code session) can read the POC and post into its
+chat as "<name>'s agent". Off by default (single user, as before).
+
+## Documentation
+
+Once a POC is live, the chat offers documentation: a user guide written from screenshots of the running app's pages,
+a technical "how it works", or both. Saved as `docs/USER_GUIDE.md` / `docs/HOW_IT_WORKS.md` in the POC (plus HTML
+versions linked from the chat).
+
 ## How a build is checked
 
 - **Contracts.** The plan fixes entities (exact field names), API routes and shapes, cross-module signatures and
