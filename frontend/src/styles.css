@@ -487,10 +487,11 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
 .collapse-btn:hover { color: var(--text); background: var(--hover); }
 .tabs { align-items: center; }
 .tabs .collapse-btn { align-self: center; }
-.app.nav-collapsed { grid-template-columns: 72px 1fr; }
-.app.nav-collapsed .nav { display: none; }
-.rail-expand { font-size: 20px; color: var(--muted); }
-.rail-expand:hover { background: var(--accent); color: #fff; }
+/* collapsing the channel list applies to wide windows only; narrow windows slide it in instead */
+@media (min-width: 901px) {
+  .app.nav-collapsed { grid-template-columns: 72px 1fr; }
+  .app.nav-collapsed .nav { display: none; }
+}
 
 /* ===== Message box grows with the text (up to half the window), then a slim scrollbar, like Discord ===== */
 .composer textarea {
@@ -535,3 +536,24 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
 @media (max-width: 1100px) and (min-width: 901px) {
   .work.with-details { grid-template-columns: minmax(0, 1fr) minmax(280px, 40%); }
 }
+
+/* ===== Standard panel toggles: one icon per side panel in the channel header, the same at every width ===== */
+.panel-toggle { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; flex: none;
+  background: transparent; border: 0; border-radius: 4px; color: #b5bac1; cursor: pointer; }
+.panel-toggle:hover { color: #dbdee1; background: var(--hover); }
+.panel-toggle.on { color: #f2f3f5; }
+.panel-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.panel-toggle svg { width: 22px; height: 22px; }
+.chan-head .panel-toggle.left { margin: 0 2px 0 -6px; }
+.panel-toggle.floating { position: absolute; top: 10px; left: 12px; z-index: 5; }
+.nav-toggle, .collapse-btn, .rail-expand { display: none !important; }
+.rail-home { cursor: default; }
+@media (max-width: 900px) {
+  .work.with-details, .work { grid-template-columns: 1fr; grid-template-rows: none; }
+  .side.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 92vw); z-index: 40;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, .45); animation: drawer-in .18s ease-out; }
+  .details-scrim { position: fixed; inset: 0; background: #0008; z-index: 39; }
+  .chan-sub, .chan-divider { display: none; }
+}
+@keyframes drawer-in { from { transform: translateX(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .side.drawer { animation: none; } }

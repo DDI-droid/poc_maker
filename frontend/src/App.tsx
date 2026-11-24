@@ -66,22 +66,40 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
     setActive(p.id);
     setNavOpen(false);
   };
-  // Details (brief, survey, plan graph, agents, deploy, files) beside the channel; both side panels collapse and
-  // remember it.
+  // Two side panels, each with one standard toggle in the channel header (same place at every window size):
+  // the channel list on the left, details (brief, survey, plan, agents, deploy, files) on the right. Wide windows:
+  // they sit beside the chat and the choice is remembered. Narrow windows: they slide in over it.
+  const narrow = useNarrow();
   const [details, setDetails] = usePersisted("pocmaker.details", window.innerWidth > 1180);
   const [navCollapsed, setNavCollapsed] = usePersisted("pocmaker.navCollapsed", false);
   const [navOpen, setNavOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);  // narrow windows only
+  const navShown = narrow ? navOpen : !navCollapsed;
+  const detailsShown = narrow ? detailsOpen : details;
+  const toggleNav = () => (narrow ? setNavOpen(!navOpen) : setNavCollapsed(!navCollapsed));
+  const toggleDetails = () => (narrow ? setDetailsOpen(!detailsOpen) : setDetails(!details));
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setNavOpen(false); setDetailsOpen(false); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const me = auth.user;
   const repoUrl = (project?.repo as { url?: string } | null | undefined)?.url;
+  const navToggle = (cls: string) => (
+    <button className={`panel-toggle ${cls} ${navShown ? "on" : ""}`} onClick={toggleNav} aria-pressed={navShown}
+      aria-label={navShown ? "Hide channel list" : "Show channel list"} title={navShown ? "Hide channel list" : "Show channel list"}>
+      <PanelIcon side="left" open={navShown} />
+    </button>
+  );
 
   return (
     <div className={`app ${navOpen ? "nav-open" : ""} ${navCollapsed ? "nav-collapsed" : ""}`}>
       <nav className="rail" aria-label="Workspaces">
-        <button className="rail-icon rail-home on" onClick={() => setNavCollapsed(!navCollapsed)}
-          title={navCollapsed ? "Show channels" : "POC Maker · DPA workspace (click to hide channels)"}>◆</button>
+        <div className="rail-icon rail-home on" title="POC Maker · DPA workspace">◆</div>
         <div className="rail-sep" />
         <button className="rail-icon rail-add" onClick={create} title="New channel (a new POC)">＋</button>
-        {navCollapsed && <button className="rail-icon rail-expand" onClick={() => setNavCollapsed(false)} title="Show channels">»</button>}
       </nav>
       <aside className="nav">
         <div className="ws">
@@ -89,7 +107,6 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
             <div className="brand">POC Maker</div>
             <div className="ws-sub">DPA workspace</div>
           </div>
-          <button className="collapse-btn" onClick={() => setNavCollapsed(true)} title="Collapse the channel list">«</button>
         </div>
         <div className="nav-section">Text channels <span className="nav-count" title="Channels">{projects.length}</span>
           <button className="nav-add" onClick={create} title="New channel">＋</button></div>
@@ -127,7 +144,7 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
       {project ? (
         <main className="main">
           <header className="chan-head">
-            <button className="icon-btn nav-toggle" onClick={() => setNavOpen(true)} title="Channels">☰</button>
+            {navToggle("left")}
             <div className="chan-title">
               <div className="chan-name"><span className="hash">#</span>{slug(project.name)}</div>
               <span className="chan-divider" />
@@ -140,20 +157,23 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
               {repoUrl && <a className="repo-link" href={repoUrl} target="_blank" rel="noreferrer">⎇ Bitbucket</a>}
               {me && <People project={project} me={me} />}
               <Notifications project={project} />
-              <button className={`pill-btn ${details ? "on" : ""}`} onClick={() => setDetails(!details)} title="Brief, survey, plan, agents, deploy, files">
-                Details
+              <button className={`panel-toggle right ${detailsShown ? "on" : ""}`} onClick={toggleDetails} aria-pressed={detailsShown}
+                aria-label={detailsShown ? "Hide details" : "Show details"}
+                title={`${detailsShown ? "Hide" : "Show"} details: brief, survey, plan, agents, deploy, files`}>
+                <PanelIcon side="right" open={detailsShown} />
               </button>
             </div>
           </header>
           <StageBar project={project} />
-          <div className={`work ${details ? "with-details" : ""}`}>
+          <div className={`work ${detailsShown && !narrow ? "with-details" : ""}`}>
             <Chat project={project} me={me} />
-            {details && <SidePanel project={project} onCollapse={() => setDetails(false)} />}
+            {detailsShown && <SidePanel project={project} className={narrow ? "drawer" : ""} />}
           </div>
+          {narrow && detailsOpen && <div className="details-scrim" onClick={() => setDetailsOpen(false)} />}
         </main>
       ) : (
         <main className="main landing">
-          <button className="icon-btn nav-toggle floating" onClick={() => setNavOpen(true)} title="Channels">☰</button>
+          {!navShown && navToggle("floating")}
           <div className="hero">
             <div className="hero-mark">◆</div>
             <h1>POC Maker</h1>
@@ -165,6 +185,31 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
       )}
     </div>
   );
+}
+
+/** Standard "toggle side panel" icon: a window with its left or right strip filled while that panel is open. */
+function PanelIcon({ side, open }: { side: "left" | "right"; open: boolean }) {
+  const x = side === "left" ? 3 : 15;
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      {open && <rect x={x} y="3" width="6" height="18" rx="2" fill="currentColor" stroke="none" opacity="0.45" />}
+      <path d={side === "left" ? "M9 3v18" : "M15 3v18"} />
+    </svg>
+  );
+}
+
+/** True when the window is narrow enough (<= 900px) that side panels slide in over the chat. */
+function useNarrow(): boolean {
+  const query = "(max-width: 900px)";
+  const [narrow, setNarrow] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const on = () => setNarrow(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return narrow;
 }
 
 /** A boolean UI preference kept in localStorage (falls back to `initial` when storage is unavailable). */

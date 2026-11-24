@@ -124,8 +124,8 @@ export function Empty({ text }: { text: string }) {
   return <div className="empty">{text}</div>;
 }
 
-export function SidePanel({ project, renderers, onCollapse }: {
-  project: Project; renderers?: Partial<Record<Tab, (p: Project) => ReactElement>>; onCollapse?: () => void;
+export function SidePanel({ project, renderers, className = "" }: {
+  project: Project; renderers?: Partial<Record<Tab, (p: Project) => ReactElement>>; className?: string;
 }) {
   const [tab, setTab] = useState<Tab>("brief");
   const auto: Record<string, Tab> = { survey: "survey", plan: "plan", develop: "agents", deploy: "deploy", live: "deploy" };
@@ -144,14 +144,13 @@ export function SidePanel({ project, renderers, onCollapse }: {
   ];
   const custom = renderers?.[tab];
   return (
-    <aside className="side">
+    <aside className={`side ${className}`}>
       <nav className="tabs">
         {tabs.map(([t, label, n]) => (
           <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
             {label}{n ? <span className="count">{n}</span> : null}
           </button>
         ))}
-        {onCollapse && <button className="collapse-btn" onClick={onCollapse} title="Collapse the details panel">»</button>}
       </nav>
       <div className="side-body">
         {custom ? custom(project) :
