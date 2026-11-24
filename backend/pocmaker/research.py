@@ -6,6 +6,7 @@ import os
 import subprocess
 from functools import lru_cache
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -80,6 +81,36 @@ async def npm_search(query: str, limit: int = 6) -> list[dict[str, Any]]:
                         "weekly_downloads": (o.get("downloads") or {}).get("weekly"),
                         "score": round((o.get("score") or {}).get("final", 0), 3)})
         return out
+
+
+async def npm_info(name: str) -> dict[str, Any]:
+    """npm registry facts for vetting one package: license, latest version, last publish, maintainers, weekly
+    downloads, deprecation, install scripts (box1 live run: without this the security agents asked the user to paste
+    npm metadata)."""
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(f"https://registry.npmjs.org/{quote(name, safe='@')}", headers=UA)
+        if r.status_code == 404:
+            return {"name": name, "exists": False}
+        r.raise_for_status()
+        d = r.json()
+        latest = (d.get("dist-tags") or {}).get("latest", "")
+        meta = (d.get("versions") or {}).get(latest, {})
+        times = d.get("time") or {}
+        downloads = None
+        try:
+            dl = await c.get(f"https://api.npmjs.org/downloads/point/last-week/{quote(name, safe='@')}", headers=UA)
+            downloads = dl.json().get("downloads") if dl.status_code == 200 else None
+        except httpx.HTTPError:
+            pass
+        scripts = meta.get("scripts") or {}
+        return {"name": name, "exists": True, "latest": latest, "license": meta.get("license") or d.get("license"),
+                "published_latest": (times.get(latest) or "")[:10], "modified": (times.get("modified") or "")[:10],
+                "created": (times.get("created") or "")[:10], "weekly_downloads": downloads,
+                "maintainers": len(d.get("maintainers") or []), "deprecated": meta.get("deprecated") or None,
+                "install_scripts": {k: v[:120] for k, v in scripts.items() if k in ("preinstall", "install", "postinstall")},
+                "repository": ((meta.get("repository") or {}) if isinstance(meta.get("repository"), dict)
+                               else {"url": meta.get("repository")}).get("url"),
+                "description": (meta.get("description") or "")[:200]}
 
 
 async def pypi_info(name: str) -> dict[str, Any]:
@@ -176,4 +207,7 @@ def security_tools(github: bool = False) -> list[Tool]:
              {"type": "object", "properties": {"name": S, "ecosystem": S, "version": S}, "required": ["name", "ecosystem"]},
              lambda a: osv_vulns(a.get("name", ""), a.get("ecosystem", "npm"), a.get("version") or None)),
         Tool("pypi_info", "PyPI metadata by exact package name.", obj({"name": S}), lambda a: pypi_info(a.get("name", ""))),
+        Tool("npm_info", "npm registry metadata by exact package name: license, latest version and publish date, "
+             "weekly downloads, maintainers, deprecation, install scripts, repository.",
+             obj({"name": S}), lambda a: npm_info(a.get("name", ""))),
     ]

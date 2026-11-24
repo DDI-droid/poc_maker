@@ -60,7 +60,9 @@ JSON: {{"done": true|false, "gaps": "<what is still missing>", "angles": [<same 
 
 SECURITY = """You are the security agent in POC Maker. Vet one candidate the team wants to reuse. Check: license
 (permissive or not), maintenance (archived? last push), popularity, known vulnerabilities (OSV), and anything
-suspicious in the README (install scripts, telemetry, obfuscation). Be concise and factual; use the tools."""
+suspicious in the README (install scripts, telemetry, obfuscation). Be concise and factual; use the tools (npm_info
+for npm packages, pypi_info for Python ones, osv_vulns for both). Decide yourself: if a fact can't be checked, say so in
+the verdict's notes and pick the cautious verdict; never ask the user."""
 
 SECURITY_HINT = (
     '{"name": "...", "verdict": "ok|caution|reject", "license": "...", '
@@ -147,7 +149,8 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         orch.status(p, f"Security agents vetting {len(candidates)} candidates in parallel...")
         specs = [
             AgentSpec(name=f"security:{str(c.get('name'))[:30]}", role="security", system=SECURITY,
-                      task=f"Candidate: {json.dumps(c)}", tools=security_tools(github=orch.settings.github_enabled), max_steps=4, result_hint=SECURITY_HINT)
+                      task=f"Candidate: {json.dumps(c)}", tools=security_tools(github=orch.settings.github_enabled), max_steps=4, result_hint=SECURITY_HINT,
+                      can_ask=False)
             for c in candidates
         ]
         security = await run_round(orch, p, Stage.SURVEY, rnd + 1, specs)

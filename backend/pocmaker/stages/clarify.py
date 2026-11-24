@@ -26,6 +26,8 @@ Decide whether you know enough to build a convincing POC.
 - Never ask about the tech stack, framework, language or hosting: every POC is built as a FastAPI (Python) backend
   + React (Vite, TypeScript) frontend with SQLite, deployed in Docker. Offering other choices promises what the
   build can't deliver. Ask about what the product does, not how it is built.
+- Never ask which AI model, provider or API key the POC should use: that is asked separately after the plan (with DPA's
+  own Sutradhar as an option), and keys never go in chat. Record "uses an AI model" in the brief if a feature needs one.
 - If you know enough, or the user says to go ahead, or {rounds_left} is 0, produce the brief. Record every guess you
   made under "assumptions".
 

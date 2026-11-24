@@ -52,6 +52,8 @@ class AgentSpec:
     # Called before each model call with (step, max_steps); a returned string is sent to the agent as a user message.
     # Used to enforce progress in code (e.g. "your owned files are still missing") rather than hoping for it.
     checkpoint: Callable[[int, int], str | None] | None = None
+    # False: no ask_user tool (agents whose job is to decide, e.g. security vetting, must not hand it to the user).
+    can_ask: bool = True
 
 
 def obj(props: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -109,7 +111,8 @@ async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: Agen
                     sem: asyncio.Semaphore | None = None) -> dict[str, Any]:
     ctx = AgentContext(orch, p, run, sem)
     tools = {t.name: t for t in spec.tools}
-    tools["ask_user"] = ctx.ask_tool()
+    if spec.can_ask:
+        tools["ask_user"] = ctx.ask_tool()
     finish = Tool("finish", f"Return your final result. Shape: {spec.result_hint}",
                   {"type": "object", "properties": {"result": {"type": "object"}}, "required": ["result"]},
                   lambda a: asyncio.sleep(0, a))
