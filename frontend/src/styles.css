@@ -479,3 +479,39 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
 .login-card label { text-transform: uppercase; font-size: 12px; font-weight: 700; letter-spacing: .02em; color: #b5bac1; }
 
 @media (max-width: 900px) { .rail { display: none; } .app { grid-template-columns: 1fr; } }
+
+/* ===== Collapsible side panels ===== */
+.ws { display: flex; align-items: center; gap: 8px; }
+.ws-text { flex: 1; min-width: 0; }
+.collapse-btn { background: none; border: 0; color: var(--muted); font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 4px; margin-left: auto; }
+.collapse-btn:hover { color: var(--text); background: var(--hover); }
+.tabs { align-items: center; }
+.tabs .collapse-btn { align-self: center; }
+.app.nav-collapsed { grid-template-columns: 72px 1fr; }
+.app.nav-collapsed .nav { display: none; }
+.rail-expand { font-size: 20px; color: var(--muted); }
+.rail-expand:hover { background: var(--accent); color: #fff; }
+
+/* ===== Message box grows with the text (up to half the window), then a slim scrollbar, like Discord ===== */
+.composer textarea {
+  field-sizing: content;          /* Chrome/Edge: size to the content */
+  min-height: 44px;
+  max-height: 50vh;
+  overflow-y: auto;
+  line-height: 1.375;
+  scrollbar-width: thin;          /* Firefox */
+  scrollbar-color: #1a1b1e transparent;
+}
+.composer textarea::-webkit-scrollbar { width: 8px; }
+.composer textarea::-webkit-scrollbar-thumb { background: #1a1b1e; border-radius: 4px; border: 0; }
+.composer textarea::-webkit-scrollbar-track { background: transparent; }
+
+/* Chat and panels: slim dark scrollbars on a soft track */
+.messages, .side-body, .plist, .notif-panel { scrollbar-width: thin; scrollbar-color: #1a1b1e transparent; }
+.messages::-webkit-scrollbar, .side-body::-webkit-scrollbar { width: 14px; }
+.messages::-webkit-scrollbar-track, .side-body::-webkit-scrollbar-track { background: #2b2d31; border: 4px solid var(--bg); border-radius: 8px; }
+.messages::-webkit-scrollbar-thumb, .side-body::-webkit-scrollbar-thumb { background: #1a1b1e; border: 4px solid transparent; background-clip: padding-box; border-radius: 8px; min-height: 40px; }
+.plist::-webkit-scrollbar, .notif-panel::-webkit-scrollbar { width: 8px; }
+.plist::-webkit-scrollbar-thumb, .notif-panel::-webkit-scrollbar-thumb { background: #1a1b1e; border-radius: 4px; border: 0; }
+.plist::-webkit-scrollbar-thumb { background: transparent; }
+.plist:hover::-webkit-scrollbar-thumb { background: #1a1b1e; }

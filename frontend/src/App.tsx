@@ -55,23 +55,30 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
     setActive(p.id);
     setNavOpen(false);
   };
-  // Details (brief, survey, plan graph, agents, deploy, files) beside the channel on wide screens.
-  const [details, setDetails] = useState(() => window.innerWidth > 1180);
+  // Details (brief, survey, plan graph, agents, deploy, files) beside the channel; both side panels collapse and
+  // remember it.
+  const [details, setDetails] = usePersisted("pocmaker.details", window.innerWidth > 1180);
+  const [navCollapsed, setNavCollapsed] = usePersisted("pocmaker.navCollapsed", false);
   const [navOpen, setNavOpen] = useState(false);
   const me = auth.user;
   const repoUrl = (project?.repo as { url?: string } | null | undefined)?.url;
 
   return (
-    <div className={`app ${navOpen ? "nav-open" : ""}`}>
+    <div className={`app ${navOpen ? "nav-open" : ""} ${navCollapsed ? "nav-collapsed" : ""}`}>
       <nav className="rail" aria-label="Workspaces">
-        <button className="rail-icon rail-home on" title="POC Maker · DPA workspace">◆</button>
+        <button className="rail-icon rail-home on" onClick={() => setNavCollapsed(!navCollapsed)}
+          title={navCollapsed ? "Show channels" : "POC Maker · DPA workspace (click to hide channels)"}>◆</button>
         <div className="rail-sep" />
         <button className="rail-icon rail-add" onClick={create} title="New channel (a new POC)">＋</button>
+        {navCollapsed && <button className="rail-icon rail-expand" onClick={() => setNavCollapsed(false)} title="Show channels">»</button>}
       </nav>
       <aside className="nav">
         <div className="ws">
-          <div className="brand">POC Maker</div>
-          <div className="ws-sub">DPA workspace</div>
+          <div className="ws-text">
+            <div className="brand">POC Maker</div>
+            <div className="ws-sub">DPA workspace</div>
+          </div>
+          <button className="collapse-btn" onClick={() => setNavCollapsed(true)} title="Collapse the channel list">«</button>
         </div>
         <div className="nav-section">Text channels <span className="nav-count" title="Channels">{projects.length}</span>
           <button className="nav-add" onClick={create} title="New channel">＋</button></div>
@@ -130,7 +137,7 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
           <StageBar project={project} />
           <div className={`work ${details ? "with-details" : ""}`}>
             <Chat project={project} me={me} />
-            {details && <SidePanel project={project} />}
+            {details && <SidePanel project={project} onCollapse={() => setDetails(false)} />}
           </div>
         </main>
       ) : (
@@ -149,3 +156,18 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
   );
 }
 
+/** A boolean UI preference kept in localStorage (falls back to `initial` when storage is unavailable). */
+function usePersisted(key: string, initial: boolean): [boolean, (v: boolean) => void] {
+  const [value, setValue] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      return saved === null ? initial : saved === "1";
+    } catch {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(key, value ? "1" : "0"); } catch { /* private mode: keep it in memory */ }
+  }, [key, value]);
+  return [value, setValue];
+}
