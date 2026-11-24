@@ -1,8 +1,7 @@
 """Publish each POC to DPA's Bitbucket: a repo per POC, `main` for the first live build, a branch + pull request per change.
 
-- First time a POC goes live: create a new private repo `poc-<name>-<id>` and push the code to `main`. The repo goes
-  in a new Bitbucket project for that POC (DPA's convention; needs admin:project:bitbucket), or in
-  POCMAKER_BITBUCKET_PROJECT when that is set.
+- First time a POC goes live: create a new private repo `poc-<name>-<id>` and push the code to `main` (optionally in a
+  shared project, POCMAKER_BITBUCKET_PROJECT, or a new project per POC, POCMAKER_BITBUCKET_PROJECT_PER_POC).
 - After each live change: commit to a branch `change/<n>-<title>`, push it, open a pull request into `main`, and ask in
   chat whether to merge it ("Merge into main" merges the PR through the API; it can also be merged in Bitbucket).
 
@@ -170,8 +169,14 @@ class Publisher:
     async def publish_initial(self) -> dict[str, Any]:
         slug = f"poc-{slugify(self.p.name)}-{self.p.id[-6:]}"
         await asyncio.to_thread(self._ensure_repo)
-        # A shared project when POCMAKER_BITBUCKET_PROJECT is set; otherwise a new project for this POC.
-        project, note = (self.project_key, "") if self.project_key else await self._create_project()
+        # Just a repo by default (Bitbucket files it in the workspace's default project). Optional: a shared project
+        # (POCMAKER_BITBUCKET_PROJECT) or a new project per POC (POCMAKER_BITBUCKET_PROJECT_PER_POC, needs workspace admin).
+        if self.project_key:
+            project, note = self.project_key, ""
+        elif _settings().bitbucket_project_per_poc:
+            project, note = await self._create_project()
+        else:
+            project, note = None, ""
         url = await self._create_repo(slug, project)
         await asyncio.to_thread(self._commit, f"POC Maker: first live build of {self.p.name}")
         await asyncio.to_thread(self.git, "push", "-q", self.remote_url(slug), "HEAD:refs/heads/main", auth=True)

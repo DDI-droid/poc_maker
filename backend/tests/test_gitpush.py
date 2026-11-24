@@ -126,9 +126,18 @@ async def test_a_bitbucket_failure_is_reported_not_fatal(setup, monkeypatch):
     assert TOKEN not in p.messages[-1].content
 
 
-async def test_without_a_shared_project_each_poc_gets_its_own_project(setup, monkeypatch):
+async def test_by_default_it_just_creates_the_repo(setup, monkeypatch):
     orch, p, ws, remote, calls = setup
     s = gitpush._settings().model_copy(update={"bitbucket_project": None})
+    monkeypatch.setattr(gitpush, "_settings", lambda: s)
+    await gitpush.publish(orch, p)
+    assert [c[1] for c in calls] == [f"/2.0/repositories/dpa/{p.repo['slug']}"]  # no project calls
+    assert "project" not in calls[0][2] and files_on(remote, "main") and "in project" not in p.messages[-1].content
+
+
+async def test_optionally_each_poc_gets_its_own_project(setup, monkeypatch):
+    orch, p, ws, remote, calls = setup
+    s = gitpush._settings().model_copy(update={"bitbucket_project": None, "bitbucket_project_per_poc": True})
     monkeypatch.setattr(gitpush, "_settings", lambda: s)
     await gitpush.publish(orch, p)
     method, path, body, _ = calls[0]
@@ -142,7 +151,7 @@ async def test_without_a_shared_project_each_poc_gets_its_own_project(setup, mon
 
 async def test_if_bitbucket_refuses_a_new_project_the_repo_is_still_created(setup, monkeypatch):
     orch, p, ws, remote, calls = setup
-    s = gitpush._settings().model_copy(update={"bitbucket_project": None})
+    s = gitpush._settings().model_copy(update={"bitbucket_project": None, "bitbucket_project_per_poc": True})
     monkeypatch.setattr(gitpush, "_settings", lambda: s)
     seen = []
 

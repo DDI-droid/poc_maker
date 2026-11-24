@@ -53,9 +53,9 @@ With `POCMAKER_BITBUCKET_WORKSPACE` set, the survey's internal assets come from 
 Without a workspace the dummy catalog is used; with a workspace but no credentials there is no DPA connector at all.
 
 **Publishing (`POCMAKER_BITBUCKET_PUSH=true`).** The first time a POC goes live, POC Maker creates a new private repo
-`poc-<name>-<id>` in a new Bitbucket project for that POC (or in `POCMAKER_BITBUCKET_PROJECT` when set) and pushes `main`. Each later change is
+`poc-<name>-<id>` and pushes `main` (optional: `POCMAKER_BITBUCKET_PROJECT` for a shared project). Each later change is
 pushed to its own branch `change/<n>-<title>` with a pull request; the chat asks whether to merge it (or say "merge it").
-The token then also needs `write:repository`, `admin:repository`, `admin:project`, `read:pullrequest`, `write:pullrequest`; without an email it is sent as Bearer. The git
+The token then also needs `write:repository`, `admin:repository`, `read:pullrequest`, `write:pullrequest`; without an email it is sent as Bearer. The git
 history lives in the project folder, outside the agents' workspace; dependencies, builds, databases, logs and the
 user's uploads (`data/uploads`) are never committed, and the token is never stored in git (`gitpush.py`).
 

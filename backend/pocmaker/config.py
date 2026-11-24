@@ -55,7 +55,8 @@ class Settings(BaseSettings):
     # request per change. Same credentials; the token needs admin/write/read:repository and read/write:pullrequest.
     bitbucket_push: bool = False
     bitbucket_push_workspace: str | None = None  # default: bitbucket_workspace
-    bitbucket_project: str | None = None  # one project for all POC repos; unset: a new project per POC
+    bitbucket_project: str | None = None  # optional: one project for all POC repos (else the default project)
+    bitbucket_project_per_poc: bool = False  # optional: a new project per POC (needs workspace admin)
     # DPA's Sutradhar as a model choice for the POCs' own AI features (offered in chat next to OpenAI and any other
     # OpenAI-compatible endpoint). The URL must be reachable from the deployed POC. On-prem with no auth enforced, so
     # no key is asked unless sutradhar_key_required. Default: the vLLM head node, verified 2026-11-23 to accept the
