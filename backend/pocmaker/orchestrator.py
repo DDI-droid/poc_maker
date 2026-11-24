@@ -280,6 +280,9 @@ class Orchestrator:
             self.status(p, "Deployment failed. Send a message (or resume) to try again.")
             return
         self.set_stage(p, Stage.LIVE)
+        from . import docs
+
+        docs.offer(self, p)  # "Your POC is live: want a user guide with screenshots / how it works?"
 
 
 def summary(p: Project) -> dict:

@@ -106,7 +106,7 @@ export function Chat({ project }: { project: Project }) {
   const empty = project.messages.length === 0;
   // The POC's model choice (provider, model, key) is asked right here in the chat, not only in the bell panel.
   const inChat = project.questions.filter((q) => q.answer === null
-    && ((q.topic ?? "").startsWith("llm-") || (q.kind === "secret" && q.secret_name === "LLM_API_KEY")));
+    && ((q.topic ?? "").startsWith("llm-") || (q.topic ?? "").startsWith("docs-") || (q.kind === "secret" && q.secret_name === "LLM_API_KEY")));
   return (
     <section
       className={`chat ${drag ? "drag" : ""}`}

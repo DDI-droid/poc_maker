@@ -307,6 +307,10 @@ async def answer(pid: str, qid: str, body: Answer, actor: Actor = Depends(curren
         from . import pocllm
 
         await pocllm.on_answer(orch(), p, answered)
+    elif fresh and answered.topic == "docs-offer":  # documentation for the live POC
+        from . import docs
+
+        await docs.on_answer(orch(), p, answered)
     return answered.model_dump()
 
 
