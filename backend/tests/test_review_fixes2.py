@@ -233,3 +233,18 @@ async def test_try_again_after_a_broken_change_repairs_instead_of_deploying(setu
 
 async def _noop():
     return None
+
+
+def test_people_rename_a_channel_and_the_brief_keeps_their_name(app):
+    api, anshul = app
+    _signup(anshul, "anshul@dpa.test", "Anshul")
+    pid = anshul.post("/api/projects", json={}).json()["id"]
+    r = anshul.patch(f"/api/projects/{pid}", json={"name": "  Brand   Pulse "})
+    assert r.status_code == 200 and r.json()["name"] == "Brand Pulse"
+    p = api.state["store"].get(pid)
+    assert p.name_locked and "renamed this channel to **Brand Pulse**" in p.messages[-1].content
+    assert anshul.patch(f"/api/projects/{pid}", json={"name": "   "}).status_code == 422
+    token = anshul.post("/api/me/agents", json={"name": "claude-code"}).json()["token"]
+    bot = TestClient(api.app, headers={"Authorization": f"Bearer {token}"})
+    assert bot.patch(f"/api/projects/{pid}", json={"name": "Hijacked"}).status_code == 403
+    assert anshul.get(f"/api/projects/{pid}").json()["name"] == "Brand Pulse"

@@ -142,6 +142,7 @@ class AgentRun(BaseModel):
 class Project(BaseModel):
     id: str = Field(default_factory=lambda: new_id("poc_"))
     name: str = "New POC"
+    name_locked: bool = False  # a person named it: the brief's title no longer renames it
     stage: Stage = Stage.INTAKE
     busy: bool = False
     status_line: str = ""  # the chat itself says what to do first; the stage bar shows only real progress

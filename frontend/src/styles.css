@@ -583,3 +583,31 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
 .edge-handle.right { right: 0; border-radius: 10px 0 0 10px; }
 .side > .edge-handle.right { right: auto; left: -20px; }
 
+/* Handles: centred on the chat area and straddling the panel borders, like a splitter grip */
+.edge-handle { width: 18px; height: 64px; }
+.work > .edge-handle.left { left: -9px; border-radius: 9px; }
+.side > .edge-handle.right { left: -9px; border-radius: 9px; }
+.work > .edge-handle.right { right: 0; border-radius: 9px 0 0 9px; }
+@media (max-width: 900px) { .work > .edge-handle.left { left: 0; border-radius: 0 9px 9px 0; } }
+
+/* ===== Rename: click the channel title, or double-click / pencil a channel in the list ===== */
+.chan-name.editable { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 2px 6px;
+  margin-left: -6px; border-radius: 4px; color: inherit; font: inherit; cursor: pointer; }
+.chan-name.editable:hover { background: var(--hover); }
+.chan-name .pencil { width: 14px; height: 14px; color: #b5bac1; opacity: 0; margin-left: 4px; }
+.chan-name.editable:hover .pencil { opacity: 1; }
+.chan-name.editing { display: inline-flex; align-items: center; gap: 4px; }
+.name-edit { font: inherit; font-weight: 600; color: #f2f3f5; background: #1e1f22; border: 1px solid #5865f2;
+  border-radius: 4px; padding: 3px 6px; outline: none; min-width: 0; width: 100%; }
+.chan-name .name-edit { width: 280px; font-size: 15px; }
+.chan.editing { display: flex; align-items: center; gap: 6px; }
+.chan-actions { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px;
+  visibility: hidden; }
+.chan-wrap:hover .chan-actions { visibility: visible; }
+.chan-actions .chan-del, .chan-actions .chan-edit { position: static; transform: none; opacity: 1; pointer-events: auto;
+  width: 24px; height: 24px; display: grid; place-items: center; padding: 0; background: transparent; border: 0;
+  border-radius: 4px; color: #b5bac1; cursor: pointer; }
+.chan-actions svg { width: 15px; height: 15px; }
+.chan-edit:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+@media (hover: none) { .chan-actions { visibility: visible; } }
+.chan-wrap:hover .chan { padding-right: 60px; }

@@ -89,6 +89,10 @@ class CreateProject(BaseModel):
     name: str | None = None
 
 
+class RenameProject(BaseModel):
+    name: str
+
+
 class Answer(BaseModel):
     answer: str
 
@@ -283,6 +287,23 @@ def create_project(body: CreateProject, actor: Actor = Depends(current_actor)):
 @app.get("/api/projects/{pid}")
 def get_project(pid: str, actor: Actor = Depends(current_actor)):
     return project_for(pid, actor).model_dump()
+
+
+@app.patch("/api/projects/{pid}")
+def rename_project(pid: str, body: RenameProject, actor: Actor = Depends(current_actor)):
+    """Rename the channel (owner or members). The brief's title won't rename it afterwards."""
+    p = project_for(pid, actor)
+    if actor.kind == "agent":
+        raise HTTPException(403, "only people can rename a POC")
+    name = " ".join(body.name.split())[:80]
+    if not name:
+        raise HTTPException(422, "the name can't be empty")
+    if name != p.name:
+        p.name, p.name_locked = name, True
+        orch().say(p, f"{actor.display} renamed this channel to **{name}**.", kind="people")
+        state["store"].save(p)
+        state["bus"].publish(pid, "project", name=name)
+    return summary(p)
 
 
 @app.delete("/api/projects/{pid}")

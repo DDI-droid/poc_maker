@@ -93,7 +93,8 @@ async def step(orch: "Orchestrator", p: Project) -> None:
         )
     brief = Brief.model_validate(out.get("brief") or {})
     p.brief = brief
-    p.name = brief.title or p.name
+    if not p.name_locked:  # a name someone gave the channel stays
+        p.name = brief.title or p.name
     set_scope(project_name=p.name)  # cost ledger: later calls in this step carry the real name
     orch.save(p)
     orch.say(p, out.get("message") or f"Got it. Building **{brief.title}**.", kind="brief", brief=brief.model_dump())

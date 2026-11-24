@@ -48,6 +48,10 @@ export const api = {
     }).then(j<Project>),
   get: (id: string) => fetch(`/api/projects/${id}`).then(j<Project>),
   remove: (id: string) => fetch(`/api/projects/${id}`, { method: "DELETE" }).then(j<any>),
+  rename: (id: string, name: string) =>
+    fetch(`/api/projects/${id}`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }),
+    }).then(j<any>),
   send: (id: string, text: string, files: File[]) => {
     const fd = new FormData();
     fd.append("text", text);

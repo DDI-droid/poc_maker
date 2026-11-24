@@ -5,6 +5,7 @@ import { Login } from "./components/Login";
 import { Notifications } from "./components/Notifications";
 import { People } from "./components/People";
 import { EdgeHandle } from "./components/EdgeHandle";
+import { NameEditor } from "./components/NameEditor";
 import { SidePanel } from "./components/SidePanel";
 import { StageBar } from "./components/StageBar";
 import { STAGE_LABEL, type AuthState, type ProjectSummary } from "./types";
@@ -66,6 +67,15 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
     await reload();
     setActive(p.id);
     setNavOpen(false);
+  };
+  const [renaming, setRenaming] = useState<string | null>(null);  // "title" (header) or a channel id (list)
+  const rename = async (id: string, name: string) => {
+    try {
+      await api.rename(id, name);
+    } catch (e) {
+      window.alert(`Couldn't rename: ${(e as Error).message}`);
+    }
+    await reload();
   };
   const removeChannel = async (id: string, name: string) => {
     if (!window.confirm(`Delete #${name}?\n\nThis stops its build and its running app, and removes its chat and files `
@@ -129,20 +139,34 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
             const canDelete = !auth.auth_required || (!!p.owner && p.owner === me?.id);
             return (
               <div key={p.id} className="chan-wrap">
-                <button className={`chan ${p.id === active ? "on" : ""}`}
-                  onClick={() => { setActive(p.id); setNavOpen(false); }} title={`${live?.name ?? p.name} · ${STAGE_LABEL[stage]}`}>
-                  <span className="hash">#</span>
-                  <span className="chan-label">{name}</span>
-                  {(live?.busy ?? p.busy) && <span className="spinner tiny" />}
-                  {p.open_questions > 0 && <span className="badge inline">{p.open_questions}</span>}
-                  <span className={`stage-dot s-${stage}`} />
-                </button>
-                {canDelete && (
-                  <button className="chan-del" onClick={() => removeChannel(p.id, name)} title={`Delete #${name}`} aria-label={`Delete #${name}`}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                    </svg>
+                {renaming === p.id ? (
+                  <div className="chan editing"><span className="hash">#</span>
+                    <NameEditor value={live?.name ?? p.name} onSave={(n) => rename(p.id, n)} onDone={() => setRenaming(null)} />
+                  </div>
+                ) : (
+                  <button className={`chan ${p.id === active ? "on" : ""}`}
+                    onClick={() => { setActive(p.id); setNavOpen(false); }} onDoubleClick={() => setRenaming(p.id)}
+                    title={`${live?.name ?? p.name} · ${STAGE_LABEL[stage]} (double-click to rename)`}>
+                    <span className="hash">#</span>
+                    <span className="chan-label">{name}</span>
+                    {(live?.busy ?? p.busy) && <span className="spinner tiny" />}
+                    {p.open_questions > 0 && <span className="badge inline">{p.open_questions}</span>}
+                    <span className={`stage-dot s-${stage}`} />
                   </button>
+                )}
+                {renaming !== p.id && (
+                  <div className="chan-actions">
+                    <button className="chan-edit" onClick={() => setRenaming(p.id)} title={`Rename #${name}`} aria-label={`Rename #${name}`}>
+                      <PencilIcon />
+                    </button>
+                    {canDelete && (
+                      <button className="chan-del" onClick={() => removeChannel(p.id, name)} title={`Delete #${name}`} aria-label={`Delete #${name}`}>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -165,10 +189,17 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
 
       {project ? (
         <main className="main">
-          {navHandle}
           <header className="chan-head">
             <div className="chan-title">
-              <div className="chan-name"><span className="hash">#</span>{slug(project.name)}</div>
+              {renaming === "title" ? (
+                <div className="chan-name editing"><span className="hash">#</span>
+                  <NameEditor value={project.name} onSave={(n) => rename(project.id, n)} onDone={() => setRenaming(null)} />
+                </div>
+              ) : (
+                <button className="chan-name editable" onClick={() => setRenaming("title")} title="Rename this channel">
+                  <span className="hash">#</span>{slug(project.name)}<PencilIcon />
+                </button>
+              )}
               <span className="chan-divider" />
               <div className="chan-sub">{project.brief?.one_liner || project.name}</div>
             </div>
@@ -183,6 +214,7 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
           </header>
           <StageBar project={project} />
           <div className={`work ${detailsShown && !narrow ? "with-details" : ""}`}>
+            {navHandle}
             <Chat project={project} me={me} />
             {detailsShown
               ? <SidePanel project={project} className={narrow ? "drawer" : ""}
@@ -204,6 +236,14 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
         </main>
       )}
     </div>
+  );
+}
+
+function PencilIcon() {
+  return (
+    <svg className="pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
   );
 }
 
