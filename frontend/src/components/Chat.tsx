@@ -61,7 +61,11 @@ export function Chat({ project }: { project: Project }) {
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [project.messages.length]);
+  useEffect(() => {
+    // Braces matter: newer Chrome returns a Promise from scrollIntoView, and an effect that returns it makes React
+    // call it as a cleanup function ("destroy is not a function"), blanking the whole page on the next message.
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [project.messages.length]);
 
   const send = async (override?: string) => {
     const body = (override ?? text).trim();
