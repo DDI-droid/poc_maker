@@ -159,3 +159,17 @@ def test_the_plan_always_gives_requirements_txt_to_a_task():
     assert "requirements.txt" in next(t for t in p["tasks"] if t["id"] == "t2")["files"]
     owned = plan_mod.normalise({"tasks": [{"id": "t1", "title": "api", "files": ["app/main.py", "requirements.txt"]}]})
     assert owned["tasks"][0]["files"].count("requirements.txt") == 1
+
+
+def test_the_docker_image_never_ships_runtime_state(tmp_path):
+    """box1 live test: 471 test invoices in data/invoices.db (6 expected) and a pydeps/ folder went into the image."""
+    from pocmaker.stages import deploy
+
+    (tmp_path / ".dockerignore").write_text("node_modules\ncustom-thing\n", encoding="utf-8")
+    deploy.ensure_dockerignore(tmp_path)
+    lines = (tmp_path / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert lines[:2] == ["node_modules", "custom-thing"]  # the agents' own entries are kept
+    assert {"*.db", "*.sqlite", "*.sqlite3", "pydeps", "tests", ".venv"} <= set(lines)
+    assert lines.count("node_modules") == 1
+    deploy.ensure_dockerignore(tmp_path)
+    assert (tmp_path / ".dockerignore").read_text(encoding="utf-8").splitlines() == lines  # idempotent

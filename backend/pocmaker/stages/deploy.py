@@ -127,6 +127,22 @@ def _start_cmd(root: Path) -> str:
 
 POC_LLM_DEFAULTS = {"LLM_BASE_URL": "https://api.openai.com/v1", "LLM_MODEL": "gpt-6-luna"}
 
+# Never in the image: build/agent leftovers and runtime state. box1 live test: agents ran the acceptance tests against
+# the workspace itself, so data/invoices.db held 471 test invoices (6 expected) and shipped in the image, together with
+# a pydeps/ folder an agent had pip-installed into. The deployed POC creates and seeds its own database on first start.
+DOCKERIGNORE = [".venv", "node_modules", "frontend/node_modules", ".git", "__pycache__", "*.log", "pydeps",
+                "tests", ".pytest_cache", "*.db", "*.db-journal", "*.db-wal", "*.db-shm", "*.sqlite", "*.sqlite3",
+                ".smoke.log"]
+
+
+def ensure_dockerignore(root: Path) -> None:
+    """Write .dockerignore, or add the required patterns to the one the agents wrote."""
+    f = root / ".dockerignore"
+    have = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    missing = [p for p in DOCKERIGNORE if p not in {h.strip() for h in have}]
+    if missing:
+        f.write_text("\n".join([*have, *missing]).strip() + "\n", encoding="utf-8")
+
 
 def _app_env(p: Project) -> dict[str, str]:
     """Env for the POC: AI defaults, the model the user chose in chat (pocllm), and only the keys the user supplied for
@@ -214,8 +230,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     port = int((plan.get("run") or {}).get("port") or 8000)
     if not (ws.root / "Dockerfile").exists():
         (ws.root / "Dockerfile").write_text(DEFAULT_DOCKERFILE.format(port=port, cmd=_start_cmd(ws.root)), encoding="utf-8")
-    if not (ws.root / ".dockerignore").exists():
-        (ws.root / ".dockerignore").write_text(".venv\nnode_modules\nfrontend/node_modules\n.git\n__pycache__\n*.log\n", encoding="utf-8")
+    ensure_dockerignore(ws.root)
     # Keys the code reads that the plan didn't list: ask the user for them too (non-blocking). A model key starts the
     # chat flow (provider -> model -> key) instead of a bare key request.
     found = sorted(secrets.scan_workspace(ws.root))
