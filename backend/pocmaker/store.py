@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import AsyncIterator
@@ -63,7 +64,14 @@ class ProjectStore:
         d = self.dir(p.id)
         tmp = d / "project.json.tmp"
         tmp.write_text(p.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp, d / "project.json")
+        for attempt in range(20):
+            try:
+                os.replace(tmp, d / "project.json")
+                return
+            except PermissionError:  # Windows: a scanner/indexer briefly holds the file; POSIX never gets here
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
 
 
 class EventBus:
