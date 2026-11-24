@@ -4,7 +4,7 @@ import { nameTint, slug, tint } from "../util";
 import type { Attachment, Author, Message, Project, User } from "../types";
 import { MAX_RECORDING_S, useDictation } from "../useDictation";
 import { Markdown } from "./Markdown";
-import { QuestionCard } from "./Notifications";
+import { QuestionCard, shownInChat } from "./Notifications";
 
 /** Put dictated words at the cursor (replacing a selection), with a space on either side where needed. */
 function insertAt(cur: string, start: number, end: number, words: string): { text: string; caret: number } {
@@ -200,8 +200,7 @@ export function Chat({ project, me = null }: { project: Project; me?: User | nul
 
   const empty = project.messages.length === 0;
   // The POC's model choice (provider, model, key) is asked right here in the chat, not only in the bell panel.
-  const inChat = project.questions.filter((q) => q.answer === null
-    && ((q.topic ?? "").startsWith("llm-") || (q.topic ?? "").startsWith("docs-") || (q.topic ?? "").startsWith("git-") || (q.kind === "secret" && q.secret_name === "LLM_API_KEY")));
+  const inChat = project.questions.filter((q) => q.answer === null && shownInChat(q));
   return (
     <section
       className={`chat ${drag ? "drag" : ""}`}
