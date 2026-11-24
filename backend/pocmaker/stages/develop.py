@@ -125,9 +125,15 @@ already covers its files, so a need aimed at those files needs no new task. Only
 existing task covers, or a follow-up edit to files of a task that is already done. Most agent needs need no new task.
 Every user change request that asks for something new needs a task (source "user"), even if it edits files of an
 existing task; give it a title that says what changes (e.g. "Dashboard: switch the chart to bars").
+Plan each change like the planner does, for a team of coding agents working in parallel: split a request that touches
+independent parts (e.g. a backend route, the page that calls it, a new component) into separate tasks with disjoint
+files so they run at the same time; use depends_on only for a real order. Messages may come from several people on
+the POC (or their agents): treat each request on its own merits.
+If a change adds or renames routes, fields or functions that more than one task uses, add them to "contracts" (same
+shape as the plan's contracts) so the parallel agents agree on the exact names; existing contracts stay binding.
 JSON: {"reply": "<one short sentence to the user, or empty>", "tasks": [{"id": "x1", "title": "...",
 "source": "user|agent", "area": "frontend|backend|data|ai|infra|docs", "description": "...", "files": ["..."],
-"depends_on": []}]}"""
+"depends_on": []}], "contracts": {"entities": [], "api": [], "modules": [], "ui_actions": []}}"""
 
 
 def _task_prompt(p: Project, task: dict[str, Any], ws: Workspace, contracts: list[str]) -> str:
@@ -372,9 +378,52 @@ async def _absorb(orch: "Orchestrator", p: Project, user_msgs: list[str], needs:
         orch.say(p, f"This build already has its maximum of {MAX_EXTRA_TASKS} extra tasks, so {dropped_user} of your "
                     "changes did not make it in. Send them again once the build finishes.", kind="build-update")
     if added:
+        merged = merge_contracts(plan, out.get("contracts"))
+        new = plan["tasks"][-added:]
+        if user_msgs:  # show the change plan: what gets built, and what runs in parallel
+            first = [t for t in new if not any(d in {x["id"] for x in new} for d in t.get("depends_on", []))]
+            lines = "\n".join(f"- {t['title']}" + (f" (after {', '.join(t['depends_on'])})" if t.get("depends_on") else "")
+                              for t in new)
+            orch.say(p, f"**Change plan**: {added} task{'s' if added > 1 else ''}, {len(first)} starting in parallel"
+                        + (f"; {merged} contract update{'s' if merged > 1 else ''}" if merged else "") + f".\n{lines}",
+                     kind="change-plan", tasks=[t["id"] for t in new])
         orch.save(p)
         orch.bus.publish(p.id, "plan", added=added)
     return added
+
+
+def merge_contracts(plan: dict[str, Any], extra: Any) -> int:
+    """Add a change's new routes/fields/functions to the binding contracts (installed as CONTRACTS.md when the build
+    rounds start). Existing entries are kept; an entity named again gains the new fields. Returns how many changed."""
+    add = acceptance.normalise_contracts(extra)
+    if not any(add.values()):
+        return 0
+    cur = acceptance.normalise_contracts(plan.get("contracts"))
+
+    def key(kind: str, x: Any) -> str:
+        if not isinstance(x, dict):
+            return str(x)
+        if kind == "api":
+            return f"{str(x.get('method', '')).upper()} {x.get('path', '')}"
+        return str(x.get("name") or x.get("action") or json.dumps(x, sort_keys=True))
+
+    changed = 0
+    for kind, items in add.items():
+        index = {key(kind, x): x for x in cur[kind]}
+        for x in items:
+            k = key(kind, x)
+            if k not in index:
+                cur[kind].append(x)
+                index[k] = x
+                changed += 1
+            elif kind == "entities" and isinstance(x, dict) and isinstance(index[k], dict):
+                fields = index[k].setdefault("fields", {})
+                new_fields = {f: v for f, v in (x.get("fields") or {}).items() if f not in fields}
+                if isinstance(fields, dict) and new_fields:
+                    fields.update(new_fields)
+                    changed += 1
+    plan["contracts"] = cur
+    return changed
 
 
 def round_owners(tasks: list[dict[str, Any]], status: dict[str, str], active: set[str]) -> dict[str, str]:
