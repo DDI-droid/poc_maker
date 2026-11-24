@@ -163,6 +163,16 @@ async def _fix(orch: "Orchestrator", p: Project, ws: Workspace, logs: str, attem
     await run_round(orch, p, Stage.DEPLOY, attempt, [spec])
 
 
+async def stop(p: Project) -> None:
+    """Stop the POC's running app (its container, or the plain process), e.g. when the POC is deleted."""
+    with contextlib.suppress(Exception):
+        await sh("docker", "rm", "-f", f"pocmaker-{p.id}", timeout=60)
+    proc = _procs.pop(p.id, None)
+    if proc and proc.returncode is None:
+        with contextlib.suppress(Exception):
+            os.killpg(proc.pid, signal.SIGTERM)
+
+
 async def deploy_docker(orch: "Orchestrator", p: Project, ws: Workspace, port: int, host_port: int) -> dict[str, Any]:
     image, name = f"pocmaker/{p.id}:latest", f"pocmaker-{p.id}"
     logs = ""

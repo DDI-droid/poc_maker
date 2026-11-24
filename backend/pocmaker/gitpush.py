@@ -85,10 +85,14 @@ class Publisher:
 
     def git(self, *args: str, auth: bool = False, check: bool = True) -> str:
         cmd = ["git", f"--git-dir={self.git_dir}", f"--work-tree={self.work_tree}", *AUTHOR]
-        if auth:
-            cmd += ["-c", f"http.extraHeader=Authorization: {_git_auth()}"]
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-        r = subprocess.run([*cmd, *args], capture_output=True, text=True, timeout=300, env=env)
+        if auth and (header := _git_auth()):
+            env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader",
+                        "GIT_CONFIG_VALUE_0": f"Authorization: {header}"})
+        try:
+            r = subprocess.run([*cmd, *args], capture_output=True, text=True, timeout=300, env=env)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"git {args[0]} timed out after 5 minutes (network?)") from None
         if check and r.returncode != 0:
             # Never echo the command line (it may carry the auth header): only git's own message.
             raise RuntimeError(f"git {args[0]} failed: {(r.stderr or r.stdout).strip()[-400:]}")
@@ -144,6 +148,11 @@ class Publisher:
         if project:
             body["project"] = {"key": project}
         r = await self._api("POST", f"/repositories/{self.workspace}/{slug}", body)
+        if r.status_code == 400 and "already exists" in r.text.lower():
+            # Ours from an earlier attempt whose push failed (the slug carries this POC's id): reuse it.
+            got = await self._api("GET", f"/repositories/{self.workspace}/{slug}")
+            if got.status_code < 400:
+                r = got
         if r.status_code >= 400:
             raise RuntimeError(f"Bitbucket refused to create {self.workspace}/{slug} (HTTP {r.status_code}): {r.text[:300]}")
         return ((r.json().get("links") or {}).get("html") or {}).get("href") or f"https://bitbucket.org/{self.workspace}/{slug}"

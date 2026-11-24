@@ -130,7 +130,7 @@ independent parts (e.g. a backend route, the page that calls it, a new component
 files so they run at the same time; use depends_on only for a real order. Messages may come from several people on
 the POC (or their agents): treat each request on its own merits.
 If a change adds or renames routes, fields or functions that more than one task uses, add them to "contracts" (same
-shape as the plan's contracts) so the parallel agents agree on the exact names; existing contracts stay binding.
+shape as the current contracts: an entity's "fields" is an object {"field": "type"}) so the parallel agents agree on the exact names; existing contracts stay binding.
 JSON: {"reply": "<one short sentence to the user, or empty>", "tasks": [{"id": "x1", "title": "...",
 "source": "user|agent", "area": "frontend|backend|data|ai|infra|docs", "description": "...", "files": ["..."],
 "depends_on": []}], "contracts": {"entities": [], "api": [], "modules": [], "ui_actions": []}}"""
@@ -334,6 +334,7 @@ async def _absorb(orch: "Orchestrator", p: Project, user_msgs: list[str], needs:
     out = await orch.llm.complete_json(
         "orchestrator", ABSORB,
         f"## Plan tasks\n{json.dumps([{k: t.get(k) for k in ('id', 'title', 'files', 'status')} for t in plan.get('tasks', [])])}\n\n"
+        f"## Current contracts (binding)\n{json.dumps(plan.get('contracts') or {})[:6000]}\n\n"
         f"## New user messages\n{json.dumps(user_msgs)}\n\n## Agent follow-up needs\n{json.dumps(needs)}",
         purpose="develop:absorb-changes",
     )
@@ -392,6 +393,20 @@ async def _absorb(orch: "Orchestrator", p: Project, user_msgs: list[str], needs:
     return added
 
 
+def as_fields(raw: Any) -> dict[str, Any]:
+    """Entity fields as {name: type}. Models sometimes send a list ([{"name": "due_date", "type": "date"}] or
+    ["due_date"]) instead of the contract's object shape."""
+    if isinstance(raw, dict):
+        return dict(raw)
+    out: dict[str, Any] = {}
+    for f in raw if isinstance(raw, list) else []:
+        if isinstance(f, dict) and f.get("name"):
+            out[str(f["name"])] = f.get("type", "")
+        elif isinstance(f, str) and f.strip():
+            out[f.strip()] = ""
+    return out
+
+
 def merge_contracts(plan: dict[str, Any], extra: Any) -> int:
     """Add a change's new routes/fields/functions to the binding contracts (installed as CONTRACTS.md when the build
     rounds start). Existing entries are kept; an entity named again gains the new fields. Returns how many changed."""
@@ -417,9 +432,10 @@ def merge_contracts(plan: dict[str, Any], extra: Any) -> int:
                 index[k] = x
                 changed += 1
             elif kind == "entities" and isinstance(x, dict) and isinstance(index[k], dict):
-                fields = index[k].setdefault("fields", {})
-                new_fields = {f: v for f, v in (x.get("fields") or {}).items() if f not in fields}
-                if isinstance(fields, dict) and new_fields:
+                fields = as_fields(index[k].get("fields"))
+                new_fields = {f: v for f, v in as_fields(x.get("fields")).items() if f not in fields}
+                index[k]["fields"] = fields
+                if new_fields:
                     fields.update(new_fields)
                     changed += 1
     plan["contracts"] = cur
@@ -449,9 +465,10 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     ws = Workspace(orch.store.workspace(p.id))
     plan = p.plan or {}
     tasks: list[dict[str, Any]] = plan.get("tasks", [])
-    for m in p.messages:  # everything said before the build is already in the brief/plan
-        if m.role == "user":
-            m.meta["handled"] = True
+    if not any(t.get("status") in FINISHED for t in tasks):
+        for m in p.messages:  # first build: everything said so far is already in the brief/plan
+            if m.role == "user":
+                m.meta["handled"] = True
     if note := await asyncio.to_thread(_maybe_clone_base, orch, p, ws):
         orch.say(p, note)
     if note := await asyncio.to_thread(stage_user_files, orch, p, ws):

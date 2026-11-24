@@ -149,8 +149,10 @@ def env(p: Project) -> dict[str, str]:
 
 
 def _restart_if_live(orch: "Orchestrator", p: Project) -> None:
-    if (p.deployment or {}).get("status") != "running":
-        return
+    from .stages import develop
+
+    if (p.deployment or {}).get("status") != "running" or not develop.deployable(p):
+        return  # nothing running, or the last change broke the build: keep the working version
     from .stages import deploy
 
     async def restart(proj: Project) -> None:

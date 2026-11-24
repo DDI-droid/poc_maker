@@ -253,6 +253,8 @@ def add_member(pid: str, body: AddMember, actor: Actor = Depends(current_actor))
 @app.delete("/api/projects/{pid}/members/{user_id}")
 def remove_member(pid: str, user_id: str, actor: Actor = Depends(current_actor)):
     p = project_for(pid, actor)
+    if actor.kind == "agent":
+        raise HTTPException(403, "only people can change who is on a POC")
     if actor.user_id not in (p.owner, user_id):  # the owner removes anyone; members can leave
         raise HTTPException(403, "only the owner can remove people")
     if user_id in p.members:
@@ -284,11 +286,19 @@ def get_project(pid: str, actor: Actor = Depends(current_actor)):
 
 
 @app.delete("/api/projects/{pid}")
-def delete_project(pid: str, actor: Actor = Depends(current_actor)):
+async def delete_project(pid: str, actor: Actor = Depends(current_actor)):
     p = project_for(pid, actor)
+    if actor.kind == "agent":
+        raise HTTPException(403, "agents can read and post, not delete a POC")
     if p.owner is not None and actor.user_id != p.owner:
         raise HTTPException(403, "only the owner can delete this POC")
-    orch().cancel(pid)  # stop its pipeline (it kept building, and could deploy and publish, after a delete)
+    if p.owner is None and get_settings().auth_required:
+        # Made before login was turned on: nobody owns it, so any account could otherwise delete it.
+        raise HTTPException(403, "this POC has no owner yet: share it with someone first (that makes you its owner)")
+    orch().cancel(pid)  # stop its pipeline and its agents (they kept building, deploying and publishing after a delete)
+    from .stages import deploy
+
+    await deploy.stop(p)  # and the running POC itself (docker --restart unless-stopped outlived the delete)
     state["store"].delete(pid)
     secrets.delete_project(pid)
     return {"ok": True}
@@ -381,6 +391,8 @@ async def secret_later(pid: str, name: str, actor: Actor = Depends(current_actor
 @app.delete("/api/projects/{pid}/secrets/{name}")
 async def delete_secret(pid: str, name: str, actor: Actor = Depends(current_actor)):
     p = project_for(pid, actor)
+    if actor.kind == "agent":
+        raise HTTPException(403, "keys are managed by people, not agents")
     secrets.remove(orch(), p, name.upper())
     _redeploy_if_live(p)
     return {"ok": True}
@@ -388,7 +400,9 @@ async def delete_secret(pid: str, name: str, actor: Actor = Depends(current_acto
 
 def _redeploy_if_live(p) -> None:
     """A running POC gets new keys by restarting with them (only this project's keys)."""
-    if (p.deployment or {}).get("status") == "running":
+    from .stages import develop
+
+    if (p.deployment or {}).get("status") == "running" and develop.deployable(p):
         from .stages import deploy
 
         async def restart(proj):
@@ -406,7 +420,11 @@ def project_file(pid: str, path: str, actor: Actor = Depends(current_actor)):
     f = (root / path).resolve()
     if not f.is_relative_to(root) or not f.is_file():
         raise HTTPException(404)
-    return FileResponse(f)
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if f.suffix.lower() != ".pdf":  # Chrome's PDF viewer doesn't render under a sandbox policy; PDFs carry no script
+        # No scripts, forms or popups; same-origin kept so a doc page's screenshots still load with the login cookie.
+        headers["Content-Security-Policy"] = "sandbox allow-same-origin"
+    return FileResponse(f, headers=headers)
 
 
 @app.get("/api/projects/{pid}/events")

@@ -146,12 +146,13 @@ def normalise(plan: dict[str, Any]) -> dict[str, Any]:
     return plan
 
 
-NO_AI = re.compile(r"^\s*(?:(?:none|no|n/?a|not used|not needed|-)(?![a-z])|$)", re.I)
+NO_AI = re.compile(r"^\s*(?:(?:none|no|nothing|n/?a|not\s+[a-z]+|-)(?![a-z])|$)", re.I)
 
 
 def uses_ai(plan: dict[str, Any]) -> bool:
     """Does the POC call a model? stack.ai describes one, or a task/contract mentions the model settings."""
-    ai = str((plan.get("stack") or {}).get("ai") or "")
+    stack = plan.get("stack")
+    ai = str((stack if isinstance(stack, dict) else {}).get("ai") or "")
     if ai and not NO_AI.match(ai):
         return True
     text = json.dumps([plan.get("tasks"), plan.get("contracts")], default=str)

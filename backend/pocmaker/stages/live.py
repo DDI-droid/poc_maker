@@ -14,6 +14,14 @@ if TYPE_CHECKING:
     from ..orchestrator import Orchestrator
 
 
+# A merge command on its own ("merge it", "please merge the PR", "ok go ahead and merge"), not any text that
+# mentions merging ("don't merge yet", "merge duplicate vendors into one row").
+MERGE_CMD = re.compile(r"^\s*(?:(?:ok(?:ay)?|yes|yep|yeah|sure|please|pls|go ahead(?: and)?|looks good|lgtm|great|"
+                       r"perfect|nice|cool|thanks|all good|works|done)[\s,!.]*)*(?:you can\s+|now\s+)?merge"
+                       r"(?:\s+(?:it|this|that|now|please|pls|the\s+(?:pr|pull request|change|branch)|"
+                       r"(?:in)?to\s+main))*[\s.!]*$", re.I)
+
+
 async def change(orch: "Orchestrator", p: Project) -> None:
     msgs = develop.unhandled_user_messages(p)
     if not msgs:
@@ -23,10 +31,12 @@ async def change(orch: "Orchestrator", p: Project) -> None:
         return
     # "merge it" in chat merges the open change pull request (the same as answering its question).
     pending = [q for q in p.questions if q.topic == "git-merge" and q.answer is None]
-    if pending and any(re.search(r"\bmerge\b", m, re.I) for m in msgs):
+    if pending and (cmd := [m for m in msgs if MERGE_CMD.match(m)]):
         q = orch.answer_question(p.id, pending[-1].id, "Merge into main")
         await gitpush.on_answer(orch, p, q)
-        return
+        msgs = [m for m in msgs if m not in cmd]
+        if not msgs:
+            return
     orch.status(p, "Turning your request into build tasks...")
     added = await develop._absorb(orch, p, msgs, [], 0)
     if not added:

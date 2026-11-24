@@ -6,6 +6,8 @@ DPA's Bitbucket (tests that drive a project to "live" published it) and fail 13 
 test now starts from neutral settings and no credentials; a test that needs a feature turns it on itself.
 """
 
+import os
+
 import pytest
 
 from pocmaker import config
@@ -32,6 +34,11 @@ def isolated_environment(monkeypatch):
         monkeypatch.setenv(k, v)
     for k in SECRETS:
         monkeypatch.delenv(k, raising=False)
+    # Anything else the deployment .env set (sign-up closed, a models file, ports...) is dropped too, and the .env
+    # file is not re-read when a test builds Settings.
+    for k in [k for k in os.environ if k.startswith("POCMAKER_") and k not in NEUTRAL]:
+        monkeypatch.delenv(k)
+    monkeypatch.setitem(config.Settings.model_config, "env_file", None)
     _get_settings.cache_clear()
     yield
     _get_settings.cache_clear()

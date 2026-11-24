@@ -36,6 +36,7 @@ class Orchestrator:
         self._queued: dict[str, list[Callable[[Project], Awaitable[None]]]] = {}
         # One global cap on concurrently running agents (a local model serves them one by one anyway).
         self.agent_semaphore = asyncio.Semaphore(self.settings.max_parallel_agents)
+        self.agent_tasks: dict[str, set[asyncio.Task]] = {}  # project id -> its running agents (see agents.launch)
 
     # ---------- helpers used by every stage ----------
 
@@ -203,6 +204,8 @@ class Orchestrator:
         task = self._tasks.pop(pid, None)
         if task and not task.done():
             task.cancel()
+        for t in self.agent_tasks.pop(pid, set()):
+            t.cancel()
 
     def run(self, pid: str, step: Callable[[Project], Awaitable[None]]) -> None:
         """Start a pipeline step, or queue it behind the one already running.

@@ -103,7 +103,10 @@ class AuthStore:
         if self._q("SELECT 1 FROM users WHERE email = ?", (email,)):
             raise AuthError("an account with this email already exists")
         uid = "u_" + pysecrets.token_hex(6)
-        self._q("INSERT INTO users VALUES (?, ?, ?, ?, ?)", (uid, email, name[:80], _hash_password(password), time.time()))
+        try:
+            self._q("INSERT INTO users VALUES (?, ?, ?, ?, ?)", (uid, email, name[:80], _hash_password(password), time.time()))
+        except sqlite3.IntegrityError:  # the same email signed up twice at once
+            raise AuthError("an account with this email already exists")
         return Actor(user_id=uid, name=name[:80], email=email)
 
     def authenticate(self, email: str, password: str) -> Actor:

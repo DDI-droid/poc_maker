@@ -191,7 +191,8 @@ async def run_agent(orch: "Orchestrator", p: Project, spec: AgentSpec, run: Agen
             else:
                 seen[key] = (step + 1, digest)
             messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": content})
-        _compact(messages)
+        if _compact(messages):
+            seen.clear()  # the outputs those entries point at may be gone: let a re-read through
     return {"summary": "agent ran out of steps", "incomplete": True}
 
 
@@ -211,10 +212,11 @@ def _size(m: dict[str, Any]) -> int:
     return n
 
 
-def _compact(messages: list[dict[str, Any]]) -> None:
+def _compact(messages: list[dict[str, Any]]) -> bool:
+    """Shrink the oldest tool outputs and written file bodies. True when it removed anything."""
     total = sum(_size(m) for m in messages)
     if total <= CONTEXT_CHARS:
-        return
+        return False
     target = CONTEXT_CHARS * 2 // 3
     for m in messages[2:-KEEP_RECENT]:  # keep the system prompt and the task
         if total <= target:
@@ -233,6 +235,7 @@ def _compact(messages: list[dict[str, Any]]) -> None:
                     tc["function"]["arguments"] = json.dumps(args)
         total -= before - _size(m)
     log.info("agent context compacted to %d chars", total)
+    return True
 
 
 TRAIL_MAX = 40
@@ -285,7 +288,14 @@ def launch(
             orch.publish_run(p, run)
             return result
 
-    return [(r, asyncio.create_task(one(s, r))) for s, r in zip(specs, runs)]
+    pairs = [(r, asyncio.create_task(one(s, r))) for s, r in zip(specs, runs)]
+    live = getattr(orch, "agent_tasks", None)
+    if live is not None:
+        mine = live.setdefault(p.id, set())
+        for _, t in pairs:
+            mine.add(t)
+            t.add_done_callback(mine.discard)
+    return pairs
 
 
 async def run_round(orch: "Orchestrator", p: Project, stage: Stage, round_no: int, specs: list[AgentSpec]) -> list[dict[str, Any]]:
