@@ -7,6 +7,53 @@ Deploy (Docker) → Live (change requests, docs, Bitbucket). Agent freeze for DA
 
 Older detail: `HANDOFF-dev_lok-fixes.md` (review fixes, live results log), `HANDOFF-dev_lok.md` (original build).
 
+## Day 0: get access (if you are starting from nothing)
+
+Do these in order. No passwords or private keys belong in this file or in git: ask Anshul for anything secret.
+
+1. **Be on DPA's network.** box1 and the on-prem model are reachable only inside DPA's LAN (office network or VPN).
+2. **GitHub.** Ask Anshul to add your GitHub account to `DDI-droid/poc_maker` (private repo).
+3. **Your own SSH key for box1** (never copy someone else's key):
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/pocmaker_box1 -C "<your name> poc-maker"
+   ```
+   Send the **public** file (`~/.ssh/pocmaker_box1.pub`) to Anshul. He adds it on box1 with
+   `ssh box1 "cat >> ~/.ssh/authorized_keys" < pocmaker_box1.pub`.
+4. **SSH config entry.** Add to `~/.ssh/config` (Linux/macOS/WSL), or `C:\Users\<you>\.ssh\config` (Windows OpenSSH):
+   ```
+   Host box1
+     HostName 10.204.240.182
+     User dpa-ai
+     IdentityFile ~/.ssh/pocmaker_box1
+     StrictHostKeyChecking accept-new
+     ServerAliveInterval 30
+   ```
+   (Anshul's own entry is the same with `IdentityFile ~/.ssh/dpa_sutradhar`, in WSL's `~/.ssh/config`.)
+5. **Test:** `ssh box1 hostname` should print `itmumgpu0024`. If it times out: box1's address comes from DHCP and its
+   wifi drops sometimes (twice on 24 Nov). Ask someone at the machine to run `hostname -I` and update `HostName`.
+6. **Open the UI** through a tunnel: `ssh -N -L 8900:127.0.0.1:8900 -L 9101:127.0.0.1:9101 box1`, then open
+   http://localhost:8900 (add `-L 91xx:127.0.0.1:91xx` for each deployed POC you want to open).
+
+**About box1.** Ubuntu 22.04, 12 cores, 31 GB RAM, Docker, bubblewrap, uv, Node 24 (in `~/.local`), `gh` (logged in as
+DDI-droid, so `git pull`/`push` work in the clone). It is a **shared account** (`dpa-ai`): other work runs there too
+(the CyberGym benchmark: `cge-*` containers, `~/cybergym*`, `~/Documents/Anshul/cybergym-*`). Touch only POC Maker's
+things: containers named `pocmaker-*`, `~/Documents/Anshul/poc_maker`, `~/pocmaker-run`. Non-interactive SSH misses
+some PATH entries: start commands with `export PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH`. Commits made
+in the box1 clone use a repo-local identity (DDI-droid's no-reply address); set your own there if you commit as yourself.
+The on-prem model (`http://10.204.240.167:8888/v1`, mimo, no auth) is reachable only from box1.
+
+**Local development (optional, your laptop).**
+```bash
+git clone https://github.com/DDI-droid/poc_maker && cd poc_maker && git checkout dev_lok-fixes
+cd backend && uv sync && uv run pytest          # Python 3.11+ (uv installs it)
+cd ../frontend && npm ci && npm run build      # Node 20+
+```
+A local run needs an OpenAI key in `.env` at the repo root (ask Anshul; never commit it). On Windows the sandbox,
+Playwright and symlink tests are skipped.
+
+**Who to ask.** Anshul Thakur (owner: box1 access, keys, Bitbucket), Lokesh Khandelwal (original `dev_lok` work),
+Shashank Ghosh.
+
 ## Where things are
 
 | What | Where |
