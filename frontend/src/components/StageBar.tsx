@@ -2,6 +2,9 @@ import { STAGES, STAGE_LABEL, type Project } from "../types";
 
 export function StageBar({ project }: { project: Project }) {
   const current = STAGES.indexOf(project.stage);
+  // Only real progress shows here. The first-step hint lives in the chat itself (older POCs saved it as their
+  // status line, so it is filtered out too).
+  const line = project.status_line?.startsWith("Describe the POC you want") ? "" : project.status_line;
   return (
     <div className="stagebar">
       <ol>
@@ -15,10 +18,12 @@ export function StageBar({ project }: { project: Project }) {
           );
         })}
       </ol>
-      <div className={`status ${project.busy ? "busy" : ""}`}>
-        {project.busy && <span className="spinner" />}
-        {project.status_line}
-      </div>
+      {line && (
+        <div className={`status ${project.busy ? "busy" : ""}`}>
+          {project.busy && <span className="spinner" />}
+          {line}
+        </div>
+      )}
     </div>
   );
 }

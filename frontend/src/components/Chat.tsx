@@ -199,7 +199,7 @@ export function Chat({ project, me = null }: { project: Project; me?: User | nul
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
             onPaste={onPaste}
-            placeholder={empty ? `Describe the POC for #${slug(project.name)}… (drop files anywhere)` : `Message #${slug(project.name)}`}
+            placeholder={`Message #${slug(project.name)}`}
             rows={Math.min(6, Math.max(1, text.split("\n").length))}
           />
           <button className="send" disabled={sending || (!text.trim() && !files.length)} onClick={() => send()}>

@@ -144,7 +144,7 @@ class Project(BaseModel):
     name: str = "New POC"
     stage: Stage = Stage.INTAKE
     busy: bool = False
-    status_line: str = "Describe the POC you want: text, images, video, documents, anything."
+    status_line: str = ""  # the chat itself says what to do first; the stage bar shows only real progress
     created_at: float = Field(default_factory=now)
     updated_at: float = Field(default_factory=now)
     messages: list[Message] = Field(default_factory=list)
