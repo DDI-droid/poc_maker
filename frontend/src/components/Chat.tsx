@@ -2,8 +2,29 @@ import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type 
 import { api } from "../api";
 import { slug, tint } from "../util";
 import type { Attachment, Author, Message, Project, User } from "../types";
+import { MAX_RECORDING_S, useDictation } from "../useDictation";
 import { Markdown } from "./Markdown";
 import { QuestionCard } from "./Notifications";
+
+/** Put dictated words at the cursor (replacing a selection), with a space on either side where needed. */
+function insertAt(cur: string, start: number, end: number, words: string): { text: string; caret: number } {
+  const before = cur.slice(0, start);
+  const after = cur.slice(end);
+  const head = before + (before && !/\s$/.test(before) ? " " : "") + words;
+  return { text: head + (after && !/^\s/.test(after) ? " " : "") + after, caret: head.length };
+}
+
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+function MicIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8" />
+    </svg>
+  );
+}
 
 const KIND_ICON: Record<string, string> = {
   pdf: "📄", document: "📝", presentation: "📊", spreadsheet: "📈", image: "🖼️", video: "🎬",
@@ -88,6 +109,22 @@ export function Chat({ project, me = null }: { project: Project; me?: User | nul
   const [drag, setDrag] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Dictated words land in the message box at the cursor; the person reads them and sends (never auto-sent).
+  const dictation = useDictation((words) => {
+    const ta = inputRef.current;
+    const cur = ta?.value ?? "";
+    const start = Math.min(ta?.selectionStart ?? cur.length, cur.length);
+    const end = Math.min(ta?.selectionEnd ?? cur.length, cur.length);
+    const next = insertAt(cur, start, end, words);
+    setText(next.text);
+    requestAnimationFrame(() => {
+      ta?.focus();
+      ta?.setSelectionRange(next.caret, next.caret);
+    });
+  });
+  const recording = dictation.phase === "recording";
+  const micTitle = dictation.unavailable ?? (recording ? "Stop recording" : "Voice input: click to record, click again to stop");
 
   useEffect(() => {
     // Braces matter: newer Chrome returns a Promise from scrollIntoView, and an effect that returns it makes React
@@ -185,7 +222,20 @@ export function Chat({ project, me = null }: { project: Project; me?: User | nul
         <div className="composer-row">
           <button className="icon-btn" title="Attach files" onClick={() => fileRef.current?.click()}>＋</button>
           <input ref={fileRef} type="file" multiple hidden onChange={(e) => setFiles((f) => [...f, ...Array.from(e.target.files ?? [])])} />
+          <button
+            type="button"
+            className={`icon-btn mic ${dictation.phase}${dictation.unavailable ? " off" : ""}`}
+            title={micTitle}
+            aria-label={micTitle}
+            aria-pressed={recording}
+            aria-disabled={!!dictation.unavailable}
+            disabled={dictation.phase === "starting" || dictation.phase === "transcribing"}
+            onClick={dictation.toggle}
+          >
+            {recording ? <><span className="mic-stop" />{dictation.seconds}s</> : <MicIcon />}
+          </button>
           <textarea
+            ref={inputRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
@@ -197,7 +247,21 @@ export function Chat({ project, me = null }: { project: Project; me?: User | nul
             {sending ? "…" : "Send"}
           </button>
         </div>
-        <div className="composer-hint">Enter to send, Shift+Enter for a new line. Attach or drop PDFs, images, decks, spreadsheets or zips.</div>
+        {recording ? (
+          <div className="composer-hint voice-status" role="status">
+            <span className="rec-dot" />Recording {clock(dictation.seconds)} / {clock(MAX_RECORDING_S)}. Click the mic again to stop.
+          </div>
+        ) : dictation.phase === "transcribing" ? (
+          <div className="composer-hint voice-status" role="status"><span className="spinner" />Transcribing…</div>
+        ) : dictation.error ? (
+          <div className="composer-hint voice-error" role="alert">
+            {dictation.error}
+            {dictation.canRetry && <button type="button" className="link-btn" onClick={dictation.retry}>Retry</button>}
+            <button type="button" className="link-btn" aria-label="Dismiss" onClick={dictation.dismiss}>×</button>
+          </div>
+        ) : (
+          <div className="composer-hint">Enter to send, Shift+Enter for a new line. Attach or drop PDFs, images, decks, spreadsheets or zips.{dictation.unavailable ? "" : " Use the mic to dictate."}</div>
+        )}
       </div>
       {drag && <div className="dropzone">Drop files to attach</div>}
     </section>

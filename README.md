@@ -73,6 +73,17 @@ Once a POC is live, the chat offers documentation: a user guide written from scr
 a technical "how it works", or both. Saved as `docs/USER_GUIDE.md` / `docs/HOW_IT_WORKS.md` in the POC (plus HTML
 versions linked from the chat).
 
+## Voice input
+
+The mic next to ＋ in the chat composer dictates a message: click to record, click again to stop (it stops by itself
+after 2 minutes). The recording goes to `POST /api/transcribe` (max 25 MB, people only, not agents), which sends it to
+the `transcribe` role in `backend/models.yaml` (OpenAI `gpt-4o-transcribe`, `/v1/audio/transcriptions`); the text lands
+in the message box at the cursor to edit and send, never sent by itself. The language is auto-detected, so mixed
+Hindi/English works (`POCMAKER_TRANSCRIBE_LANGUAGE=en` or `hi` forces one). Browsers give the microphone only to https
+or localhost pages (the ssh tunnel counts). Without a `transcribe` role (e.g. an on-prem models file), `GET /api/health`
+shows `"transcription": false` and the mic says voice input is not set up. Recordings are not stored; transcriptions
+are logged, not in the cost audit (audio tokens aren't priced there).
+
 ## How a build is checked
 
 - **Contracts.** The plan fixes entities (exact field names), API routes and shapes, cross-module signatures and

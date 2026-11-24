@@ -54,6 +54,12 @@ export const api = {
     files.forEach((f) => fd.append("files", f, f.name));
     return fetch(`/api/projects/${id}/messages`, { method: "POST", body: fd }).then(j<any>);
   },
+  // Voice input: a recording in, its text out (the composer inserts it; nothing is sent).
+  transcribe: (audio: Blob, filename = "speech.webm") => {
+    const fd = new FormData();
+    fd.append("file", audio, filename);
+    return fetch("/api/transcribe", { method: "POST", body: fd }).then(j<{ text: string }>);
+  },
   answer: (id: string, qid: string, answer: string) =>
     fetch(`/api/projects/${id}/questions/${qid}/answer`, {
       method: "POST",
