@@ -168,8 +168,8 @@ async def test_a_failure_that_does_not_change_gets_a_different_approach(tmp_path
         len(c["integrator"]) >= BEFORE_REPAIR + 4, "SyntaxError: invalid syntax (analysis.py, line 248)"))
     await asyncio.wait_for(develop.run(orch, p), timeout=20)
     repair = calls["integrator"][BEFORE_REPAIR:]
-    assert "Earlier attempts" not in repair[0].task and repair[0].max_steps == 16
-    assert all("Earlier attempts" in s.task and "different approach" in s.task and s.max_steps == 30 for s in repair[1:])
+    assert "Earlier attempts" not in repair[0].task and repair[0].max_steps == develop.FIXER_STEPS
+    assert all("Earlier attempts" in s.task and "different approach" in s.task and s.max_steps == 40 for s in repair[1:])
 
 
 async def test_a_failure_that_keeps_changing_is_progress_not_a_rut(tmp_path, monkeypatch):

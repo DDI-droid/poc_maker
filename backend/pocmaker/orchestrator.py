@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Awaitable, Callable
 
 from .config import get_settings
@@ -21,6 +22,19 @@ from .llm import LLM
 from .store import EventBus, ProjectStore
 
 log = logging.getLogger(__name__)
+
+
+# Messages that ask for nothing: a connection test, or a bare greeting/thanks once the build has started.
+TESTING = re.compile(r"\b(no changes? (requested|needed)|just testing|testing (the |my )?connection|connection test|"
+                     r"no action (needed|required)|please ignore|ignore this)\b", re.I)
+GREETING = re.compile(r"^\W*(hi|hello|hey|thanks|thank you|thx|ok(ay)?|cool|great|nice|perfect)\W*$", re.I)
+
+
+def not_a_request(text: str, stage: Stage) -> bool:
+    if TESTING.search(text):
+        return True
+    # In intake/clarify a short "ok" may answer a question; later it asks for nothing.
+    return stage not in (Stage.INTAKE, Stage.CLARIFY) and bool(GREETING.match(text))
 
 
 class Orchestrator:
@@ -37,6 +51,7 @@ class Orchestrator:
         # One global cap on concurrently running agents (a local model serves them one by one anyway).
         self.agent_semaphore = asyncio.Semaphore(self.settings.max_parallel_agents)
         self.agent_tasks: dict[str, set[asyncio.Task]] = {}  # project id -> its running agents (see agents.launch)
+        self.absorbing: set[str] = set()  # projects whose build rounds still take new requests (develop.run)
 
     # ---------- helpers used by every stage ----------
 
@@ -188,14 +203,31 @@ class Orchestrator:
         p = self._project(pid)
         m = Message(role="user", content=text, attachments=attachment_ids, meta={"author": author} if author else {})
         p.messages.append(m)
+        if not_a_request(text, p.stage):
+            # box1: two agents' "just testing the connection, no change requested" were acknowledged as work.
+            m.meta["handled"] = True
+            self.save(p, broadcast=False)
+            self.bus.publish(pid, "message", message=m.model_dump())
+            if TESTING.search(text):
+                self.say(p, "Connected ✓. Nothing to build; post a request here whenever you want a change.", kind="ack")
+            return m
         self.save(p, broadcast=False)
         self.bus.publish(pid, "message", message=m.model_dump())
         task = self._tasks.get(pid)
         if task and not task.done() and p.stage not in (Stage.INTAKE, Stage.CLARIFY):
-            self.say(p, "Got it. I'll fold this in at the next checkpoint of the "
-                        f"{p.stage.value} stage.", kind="ack")
+            self.say(p, self.ack_text(p), kind="ack")
         self.run(pid, self._route_message)
         return m
+
+    def ack_text(self, p: Project) -> str:
+        """Say what will actually happen to a message that arrives mid-step (box1: "I'll fold this in at the next
+        checkpoint" was posted for a request that arrived after the build rounds, and only applied after deploy)."""
+        if p.stage == Stage.DEVELOP and p.id in self.absorbing:
+            return "Got it. I'll add this to the build at its next round."
+        if p.stage in (Stage.SURVEY, Stage.PLAN):
+            return "Got it. I'll take this into account in the plan and the build."
+        return ("Got it. This build is past the point where it can take changes, so I'll apply this as a change "
+                "right after it's done.")
 
     def cancel(self, pid: str) -> None:
         """Stop a project's running step and drop anything queued for it."""

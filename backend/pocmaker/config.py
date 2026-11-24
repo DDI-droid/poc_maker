@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     # Acceptance tests: a tester agent writes API tests + UI click-through flows from the brief and contracts; the
     # build checks run them and the integrator fixes the app until they pass.
     acceptance_tests: bool = True
+    acceptance_fix_passes: int = 3  # once the build works: passes on failing acceptance tests (rolled back if they break it)
     # Sandbox for agent shell commands, build checks and POC processes: auto (bubblewrap when usable, else a clean
     # environment only), bwrap (required), off. See sandbox.py.
     sandbox: str = "auto"

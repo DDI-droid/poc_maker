@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -49,7 +50,11 @@ Rules:
   Design it in "ui" first: the screens/views, the navigation between them, what is on the first screen (core content
   and the primary action, never a marketing hero), the layout (header + centered container, grids/columns) and the
   visual direction (palette, density, typography). Preload realistic sample data so nothing is empty.
-- Frontend ownership (styles must match components): one app-shell task owns frontend/package.json, index.html,
+- Nothing may be empty on first open, even before anyone adds a key. When the data comes from sources that need keys
+  or accounts, still make the main screens useful without them: use a free source that needs no key where one exists
+  (e.g. OpenStreetMap/Nominatim/Overpass for places and maps), and, unless the brief forbids sample data, a clearly
+  labelled sample dataset that is used only until a real source is connected (with a visible "sample data" badge).
+- Frontend ownership (styles must match components): one app-shell task owns frontend/package.json, index.html, tsconfig.json, vite.config.ts,
   src/main.tsx, src/App.tsx, src/App.css and src/theme.css (CSS variables + base styles for body, headings, buttons,
   inputs, cards) and the overall layout/navigation. Every other frontend task owns whole components as pairs
   src/components/Foo.tsx + src/components/Foo.css and styles every class it uses in its own CSS file. No separate
@@ -83,6 +88,10 @@ finish result shape:
 
 def _ids(s: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]", "", s)[:20] or "t"
+
+
+FRONTEND_SETUP = ("frontend/package.json", "frontend/index.html", "frontend/tsconfig.json", "frontend/vite.config.ts",
+                  "frontend/src/main.tsx")
 
 
 def normalise(plan: dict[str, Any]) -> dict[str, Any]:
@@ -136,6 +145,13 @@ def normalise(plan: dict[str, Any]) -> dict[str, Any]:
             next((t for t in tasks if any(str(f).startswith("app/") for f in t.get("files", []))), None)
         if owner is not None:
             owner["files"] = [*owner.get("files", []), "requirements.txt"]
+    # The frontend's setup files belong to the app-shell task (box1 runs: agents had to add follow-up tasks such as
+    # "frontend TypeScript and Vite configuration" and "add pinned Leaflet dependencies" when nobody owned them).
+    frontend = [t for t in tasks if any(str(f).startswith("frontend/") for f in t.get("files", []))]
+    if frontend:
+        shell = next((t for t in frontend if "frontend/src/App.tsx" in t["files"]), frontend[0])
+        owned = {f for t in tasks for f in t.get("files", [])}
+        shell["files"] = [*shell["files"], *(g for g in FRONTEND_SETUP if g not in owned)]
     # AI features need the model choice + key flow even when the planner forgets to list the key (box1 live test:
     # stack.ai described a chat-model call, an "Explain flags AI proxy" task existed, but "secrets" was missing).
     if not isinstance(plan.get("secrets"), list):
@@ -191,6 +207,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     plan = normalise(result)
     plan["animation"] = None
     plan["dpa_files"] = reuse  # copied into vendor/dpa when the build starts (develop)
+    plan["made_at"] = time.time()  # messages after this are not in the plan: the build reads them
     p.plan = plan
     await acceptance.ensure_contracts(orch, p)  # wave 0: binding names and shapes before any coder starts
     orch.save(p)

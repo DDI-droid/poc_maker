@@ -28,6 +28,10 @@ Decide whether you know enough to build a convincing POC.
   build can't deliver. Ask about what the product does, not how it is built.
 - Never ask which AI model, provider or API key the POC should use: that is asked separately after the plan (with DPA's
   own Sutradhar as an option), and keys never go in chat. Record "uses an AI model" in the brief if a feature needs one.
+- If the user wants real data sources that need accounts or API keys they haven't provided (Google Places, social
+  APIs, paid data feeds), ask whether the app should show clearly labelled sample data until those sources are
+  connected. Without that, the delivered app has nothing to show (box1: a real-sources-only app went live empty).
+  Record the answer in the brief.
 - If you know enough, or the user says to go ahead, or {rounds_left} is 0, produce the brief. Record every guess you
   made under "assumptions".
 

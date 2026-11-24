@@ -9,7 +9,7 @@ const AREA: Record<string, string> = {
   frontend: "#7c5cff", backend: "#22d3ee", data: "#34d399", ai: "#f472b6", infra: "#fbbf24", docs: "#94a3b8",
 };
 const STATUS_BG: Record<string, string> = {
-  todo: "#141823", running: "#2a2350", waiting: "#3b2f0b", done: "#0f3b2e", failed: "#3b1414",
+  todo: "#141823", running: "#2a2350", waiting: "#3b2f0b", done: "#0f3b2e", failed: "#3b1414", cancelled: "#26272b",
 };
 
 function layout(tasks: (PlanTask & { wave?: number })[]) {

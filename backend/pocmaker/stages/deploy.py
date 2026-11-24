@@ -173,6 +173,22 @@ async def stop(p: Project) -> None:
             os.killpg(proc.pid, signal.SIGTERM)
 
 
+def live_notes(p: Project) -> str:
+    """What doesn't work yet, said plainly (box1: "Google Places features stay off" when the whole app had no data,
+    and two failing acceptance checks went unmentioned)."""
+    out = ""
+    waiting = [s for s in p.secrets if s.status != "provided"]
+    if waiting:
+        out += ("\n\n**Waiting for your keys** (Deploy tab → Keys; the POC restarts with them). Until then these "
+                "don't work:\n" + "\n".join(f"- {s.service} (`{s.name}`): {s.purpose or 'its features'}" for s in waiting))
+    remaining = ((p.plan or {}).get("integration") or {}).get("remaining") or []
+    if remaining:
+        names = ", ".join(r.split(":", 1)[0] for r in remaining)
+        out += (f"\n\n**Known issues**: {names} still fail{'s' if len(remaining) == 1 else ''}. "
+                "Say \"fix the failing checks\" and I'll work on them.")
+    return out
+
+
 async def deploy_docker(orch: "Orchestrator", p: Project, ws: Workspace, port: int, host_port: int) -> dict[str, Any]:
     image, name = f"pocmaker/{p.id}:latest", f"pocmaker-{p.id}"
     logs = ""
@@ -258,12 +274,8 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     orch.bus.publish(p.id, "deployment", deployment=dep)
     if dep["status"] == "running":
         how = "in Docker" if dep["mode"] == "docker" else "as a local process (Docker not available yet)"
-        waiting = [s for s in p.secrets if s.status != "provided"]
-        keys_note = ("\n\nWaiting for your keys: " + ", ".join(f"{s.service} (`{s.name}`)" for s in waiting)
-                     + ". Those features stay off until you add them in the Deploy tab → Keys; the POC restarts with them."
-                     if waiting else "")
-        orch.say(p, f"**Your POC is live** {how}: [{dep['url']}]({dep['url']}){keys_note}\n\nKeep chatting to change "
-                    "anything; I'll rebuild and redeploy.", kind="deployed")
+        orch.say(p, f"**Your POC is live** {how}: [{dep['url']}]({dep['url']}){live_notes(p)}\n\nKeep chatting to "
+                    "change anything; I'll rebuild and redeploy.", kind="deployed")
     else:
         orch.say(p, f"Deployment failed ({dep['mode']}). Last logs:\n```\n{dep.get('logs', '')[-1500:]}\n```\n"
                     "Tell me what to change, or send any message to retry.", kind="deploy-failed", error=True)

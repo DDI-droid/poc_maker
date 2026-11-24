@@ -38,6 +38,7 @@ async def change(orch: "Orchestrator", p: Project) -> None:
         if not msgs:
             return
     orch.status(p, "Turning your request into build tasks...")
+    before = len((p.plan or {}).get("tasks", []))
     added = await develop._absorb(orch, p, msgs, [], 0)
     if not added and develop.deployable(p):
         if (p.deployment or {}).get("status") != "running":
@@ -62,4 +63,12 @@ async def change(orch: "Orchestrator", p: Project) -> None:
     orch.set_stage(p, Stage.LIVE)
     if (p.deployment or {}).get("status") == "running":
         # The change goes to its own Bitbucket branch with a pull request (when publishing is on).
-        await gitpush.publish(orch, p, title=msgs[-1][:80], summary="\n\n".join(msgs)[:3000])
+        await gitpush.publish(orch, p, title=change_title(p, before, msgs), summary="\n\n".join(msgs)[:3000])
+
+
+def change_title(p: Project, before: int, msgs: list[str]) -> str:
+    """Name a change after what it builds (its tasks), not the last message (box1: the branch was named after an
+    agent's "Hi, just testing the connection" because that happened to be the last message)."""
+    new = (p.plan or {}).get("tasks", [])[before:]
+    titles = [str(t.get("title")) for t in new if t.get("source") == "user"] or [str(t.get("title")) for t in new]
+    return ("; ".join(titles) or msgs[-1])[:80]

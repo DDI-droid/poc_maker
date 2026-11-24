@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from ..orchestrator import Orchestrator
 
 MAX_EXTRA_TASKS = 8
-FINISHED = {"done", "failed"}
+FINISHED = {"done", "failed", "cancelled"}
 
 CODER = """You are a senior engineer on PoC Studio's build team, one of several coding agents working in parallel
 on the same workspace. Implement YOUR task completely: real, working code, no placeholders, no TODOs, no
@@ -131,7 +131,10 @@ files so they run at the same time; use depends_on only for a real order. Messag
 the POC (or their agents): treat each request on its own merits.
 If a change adds or renames routes, fields or functions that more than one task uses, add them to "contracts" (same
 shape as the current contracts: an entity's "fields" is an object {"field": "type"}) so the parallel agents agree on the exact names; existing contracts stay binding.
-JSON: {"reply": "<one short sentence to the user, or empty>", "tasks": [{"id": "x1", "title": "...",
+If a message retracts or postpones a requested change ("not now", "skip that", "don't do X"), put the ids of its
+tasks in "cancel" (only tasks that are todo can be cancelled) and create no task for it. A message that asks for
+nothing (a greeting, a test) needs no task.
+JSON: {"reply": "<one short sentence to the user, or empty>", "cancel": ["<task id>"], "tasks": [{"id": "x1", "title": "...",
 "source": "user|agent", "area": "frontend|backend|data|ai|infra|docs", "description": "...", "files": ["..."],
 "depends_on": []}], "contracts": {"entities": [], "api": [], "modules": [], "ui_actions": []}}"""
 
@@ -340,6 +343,7 @@ async def _absorb(orch: "Orchestrator", p: Project, user_msgs: list[str], needs:
     )
     if out.get("reply") and user_msgs:
         orch.say(p, out["reply"], kind="build-update")
+    cancel_tasks(orch, p, out.get("cancel"))
     ids = {t["id"] for t in plan.get("tasks", [])}
     unfinished = [t for t in plan.get("tasks", []) if t.get("status") not in FINISHED]
     # Files still owned by unfinished tasks -> those tasks.
@@ -407,6 +411,27 @@ def as_fields(raw: Any) -> dict[str, Any]:
     return out
 
 
+def cancel_tasks(orch: "Orchestrator", p: Project, ids: Any) -> None:
+    """Cancel retracted tasks that haven't started; say plainly which ones are already being built."""
+    tasks = {t["id"]: t for t in (p.plan or {}).get("tasks", [])}
+    cancelled, running = [], []
+    for tid in ids if isinstance(ids, list) else []:
+        t = tasks.get(str(tid))
+        if t is None:
+            continue
+        if t.get("status") == "todo":
+            t["status"] = "cancelled"
+            cancelled.append(t)
+            orch.bus.publish(p.id, "plan", task=t["id"], status="cancelled")
+        elif t.get("status") in ("running", "waiting"):
+            running.append(t)
+    if cancelled or running:
+        orch.say(p, ("Cancelled: " + ", ".join(str(t.get("title")) for t in cancelled) + ". " if cancelled else "")
+                 + ("Already being built, so it will finish: " + ", ".join(str(t.get("title")) for t in running)
+                    + ". Ask me to undo it afterwards if you don't want it." if running else ""), kind="build-update")
+        orch.save(p)
+
+
 def merge_contracts(plan: dict[str, Any], extra: Any) -> int:
     """Add a change's new routes/fields/functions to the binding contracts (installed as CONTRACTS.md when the build
     rounds start). Existing entries are kept; an entity named again gains the new fields. Returns how many changed."""
@@ -466,8 +491,9 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     plan = p.plan or {}
     tasks: list[dict[str, Any]] = plan.get("tasks", [])
     if not any(t.get("status") in FINISHED for t in tasks):
-        for m in p.messages:  # first build: everything said so far is already in the brief/plan
-            if m.role == "user":
+        made = plan.get("made_at") or float("inf")
+        for m in p.messages:  # first build: everything said before the plan is already in the brief/plan
+            if m.role == "user" and m.ts <= made:
                 m.meta["handled"] = True
     if note := await asyncio.to_thread(_maybe_clone_base, orch, p, ws):
         orch.say(p, note)
@@ -484,6 +510,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     carried: dict[str, tuple[AgentRun, asyncio.Task]] = {}  # task id -> waiting agent
     extra, round_no = 0, 0
 
+    orch.absorbing.add(p.id)  # new requests join the next round (see Orchestrator.ack_text)
     while True:
         extra += await _absorb(orch, p, unhandled_user_messages(p), needs, extra)
         needs = []
@@ -540,6 +567,7 @@ async def run(orch: "Orchestrator", p: Project) -> None:
             needs += [f"[{tid}] {n}" for n in result.get("needs", []) if isinstance(n, str) and n.strip()]
         orch.save(p)
 
+    orch.absorbing.discard(p.id)  # requests from now on become a change after this build
     ws.owners = {}
     # Whole files a failed task never wrote are a coding agent's job, not the integrator's: one more attempt now that
     # the rest of the app is on disk.
@@ -582,8 +610,10 @@ async def run(orch: "Orchestrator", p: Project) -> None:
         note = (f"The last {stuck + 1} repair passes ended with exactly these failures. Don't repeat the same fix: "
                 "read the exact error and the code around it, then take a different approach.") if stuck else ""
         checks, more, round_no, _ = await integrate(orch, p, ws, contracts, round_no, label=f" (repair {cycle})",
-                                                    iterations=2, note=note, max_steps=30 if stuck else None)
+                                                    iterations=2, note=note, max_steps=40 if stuck else None)
         fixes += more
+    checks, more, round_no = await fix_acceptance(orch, p, ws, contracts, checks, round_no)
+    fixes += more
     # Design review: screenshots of the running app judged by the vision model; a UI agent fixes what it reports.
     # A working build is kept aside first: design fixes that break it (and can't be repaired) are rolled back.
     working = ws.snapshot(orch.store.dir(p.id) / "snapshots" / "working") if build_ok(checks) else None
@@ -629,6 +659,37 @@ async def run(orch: "Orchestrator", p: Project) -> None:
     )
 
 
+ACCEPTANCE_NOTE = ("The build works (install, compile, import, smoke test and frontend build all pass); only acceptance "
+                   "tests fail. Fix the app so they pass (never the tests). Keep the build working: every change must "
+                   "still import and build.")
+
+
+async def fix_acceptance(orch: "Orchestrator", p: Project, ws: Workspace, contracts: list[str],
+                         checks: list[dict[str, Any]], round_no: int) -> tuple[list[dict[str, Any]], list[str], int]:
+    """box1 CuisineScope: the build passed but a real bug (saving then reloading an analysis crashed) went live because
+    repairs only target build checks. A few passes on the failing acceptance tests; a pass that breaks the build is
+    undone (the earlier run broke the build exactly this way)."""
+    fixes: list[str] = []
+    passes = orch.settings.acceptance_fix_passes
+    if passes <= 0 or not build_ok(checks) or not acceptance.acceptance_failed(checks):
+        return checks, fixes, round_no
+    safe = ws.snapshot(orch.store.dir(p.id) / "snapshots" / "acceptance")
+    for n in range(1, passes + 1):
+        orch.status(p, f"The build works; fixing the failing acceptance tests (pass {n} of {passes})...")
+        new, more, round_no, _ = await integrate(orch, p, ws, contracts, round_no, label=f" (acceptance {n})",
+                                                 iterations=2, note=ACCEPTANCE_NOTE)
+        if not build_ok(new):
+            ws.restore(safe)
+            checks = await verify(ws, orch.store.dir(p.id))
+            orch.status(p, "An acceptance fix broke the build, so I undid it.")
+            break
+        checks, fixes = new, fixes + more
+        if not acceptance.acceptance_failed(checks):
+            break
+        safe = ws.snapshot(orch.store.dir(p.id) / "snapshots" / "acceptance")
+    return checks, fixes, round_no
+
+
 def failure_signature(checks: list[dict[str, Any]]) -> tuple:
     """What is failing, and how (the end of each failing build check's output): equal means no progress."""
     return tuple(sorted((c["name"], c["output"][-400:]) for c in checks if acceptance.is_build_check(c) and not c["ok"]))
@@ -670,6 +731,19 @@ async def recover_failed_tasks(orch: "Orchestrator", p: Project, ws: Workspace, 
     return round_no
 
 
+# box1 runs: repair agents spent 17-26 calls reading before their first edit and ran out at 16-20 steps.
+FIXER_STEPS = 30
+
+
+def steps_left(step: int, total: int) -> str | None:
+    """A warning for fixers that read too long before changing anything."""
+    left = total - step
+    if left in (8, 3):
+        return (f"Step {step} of {total}: {left} steps left. Stop reading. Make your fix now with edit_file or "
+                "write_file, re-run the failing check once, then finish.")
+    return None
+
+
 async def integrate(orch: "Orchestrator", p: Project, ws: Workspace, contracts: list[str], round_no: int,
                     label: str, iterations: int | None = None, note: str = "", max_steps: int | None = None
                     ) -> tuple[list[dict[str, Any]], list[str], int, list[dict[str, Any]]]:
@@ -700,7 +774,7 @@ async def integrate(orch: "Orchestrator", p: Project, ws: Workspace, contracts: 
                  + (f"## Earlier attempts\n{note}\n\n" if note else "")
                  + f"## Failing checks\n" + "\n\n".join(f"### {c['name']}\n$ {c['cmd']}\n{c['output'][-3000:]}" for c in failed)
                  + f"\n\n## Interfaces\n" + "\n".join(contracts)[-4000:] + f"\n\n## Files\n{json.dumps(ws.tree())}",
-            tools=ws.tools("integrator"), max_steps=max_steps or (20 if acceptance.acceptance_failed(failed) else 16),
+            tools=ws.tools("integrator"), max_steps=max_steps or FIXER_STEPS, checkpoint=steps_left,
             result_hint='{"summary": "...", "fixed": [...], "disputed": [{"test": "...", "reason": "..."}]}')
         [res] = await run_round(orch, p, Stage.DEVELOP, round_no, [spec])
         fixes += [str(x) for x in res.get("fixed", [])]
@@ -754,7 +828,7 @@ async def ui_review(orch: "Orchestrator", p: Project, ws: Workspace, contracts: 
                  f"## Design review (score {rev['score']:.0f}/10)\nFirst impression: {rev.get('first_impression', '')}\n{issues}"
                  + (f"\n\n## Browser console errors\n" + "\n".join(console[:10]) if console else "")
                  + f"\n\n## Interfaces\n" + "\n".join(contracts)[-3000:] + f"\n\n## Files\n{json.dumps(ws.tree())}",
-            tools=ws.tools("ui-fixer"), max_steps=24,
+            tools=ws.tools("ui-fixer"), max_steps=FIXER_STEPS, checkpoint=steps_left,
             result_hint='{"summary": "...", "fixed": [...]}')
         [res] = await run_round(orch, p, Stage.DEVELOP, round_no, [spec])
         rev["fixed"] = [str(x) for x in res.get("fixed", [])]
