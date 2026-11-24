@@ -77,6 +77,7 @@ export const api = {
     fetch(`/api/projects/${id}/secrets/${encodeURIComponent(name)}/later`, { method: "POST" }).then(j<any>),
   removeSecret: (id: string, name: string) =>
     fetch(`/api/projects/${id}/secrets/${encodeURIComponent(name)}`, { method: "DELETE" }).then(j<any>),
-  fileUrl: (id: string, path: string) => `/api/projects/${id}/files/${path}`,
+  // Each segment encoded, so names like "Invoice#1.pdf" or "a b?.png" still resolve.
+  fileUrl: (id: string, path: string) => `/api/projects/${id}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
   events: (id: string) => new EventSource(`/api/projects/${id}/events`),
 };

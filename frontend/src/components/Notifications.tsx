@@ -38,11 +38,15 @@ export function SecretForm({ pid, name, onDone, allowLater = true, cta = "Save k
 export function QuestionCard({ q, pid }: { q: Question; pid: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const submit = async (a: string) => {
     if (!a.trim()) return;
     setBusy(true);
+    setError("");
     try {
       await api.answer(pid, q.id, a.trim());
+    } catch (e) {
+      setError(`Couldn't send the answer: ${e instanceof Error ? e.message.slice(0, 200) : "network error"}. Try again.`);
     } finally {
       setBusy(false);
     }
@@ -68,6 +72,7 @@ export function QuestionCard({ q, pid }: { q: Question; pid: string }) {
           onKeyDown={(e) => e.key === "Enter" && submit(text)} />
         <button disabled={busy || !text.trim()} onClick={() => submit(text)}>Answer</button>
       </div>
+      {error && <div className="secret-error small" role="alert">{error}</div>}
       </>}
     </div>
   );

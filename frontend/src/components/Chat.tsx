@@ -51,18 +51,24 @@ function when(ts: number): string {
   return diff === 0 ? `Today at ${hm}` : diff === 1 ? `Yesterday at ${hm}` : `${d.toLocaleDateString()} ${hm}`;
 }
 
-function speaker(m: Message, me: User | null): { key: string; name: string; kind: "bot" | "agent" | "person" } {
+/** Who wrote the POC's earlier, unsigned messages (sent before login was on): its owner if we know them. */
+type Legacy = { owner?: string | null; ownerName: string | null };
+
+function speaker(m: Message, me: User | null, legacy: Legacy): { key: string; name: string; kind: "bot" | "agent" | "person" } {
   if (m.role === "assistant") return { key: "bot", name: "POC Maker", kind: "bot" };
   const a = m.meta.author as Author | undefined;  // shared POCs: a colleague, or their agent
   if (a) return { key: `${a.kind}:${a.id}:${a.name}`, name: a.name, kind: a.kind === "agent" ? "agent" : "person" };
-  return { key: "me", name: me?.name ?? "You", kind: "person" };
+  if (!me) return { key: "me", name: "You", kind: "person" };  // login is off: everything is yours
+  if (legacy.owner === me.id) return { key: "legacy", name: me.name, kind: "person" };
+  if (legacy.owner) return { key: "legacy", name: legacy.ownerName ?? "POC owner", kind: "person" };
+  return { key: "legacy", name: "Earlier user", kind: "person" };
 }
 
-function MessageRow({ m, project, onQuick, last, grouped, me }: {
-  m: Message; project: Project; onQuick: (t: string) => void; last: boolean; grouped: boolean; me: User | null;
+function MessageRow({ m, project, onQuick, last, grouped, me, legacy }: {
+  m: Message; project: Project; onQuick: (t: string) => void; last: boolean; grouped: boolean; me: User | null; legacy: Legacy;
 }) {
   const atts = project.attachments.filter((a) => m.attachments.includes(a.id));
-  const who = speaker(m, me);
+  const who = speaker(m, me, legacy);
   const time = when(m.ts);
   const quiet = m.meta.kind === "ack";
   return (
@@ -115,6 +121,7 @@ export function Chat({ project, me = null }: { project: Project; me?: User | nul
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState("");
   const [drag, setDrag] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -145,16 +152,34 @@ export function Chat({ project, me = null }: { project: Project; me?: User | nul
     const body = (override ?? text).trim();
     if (!body && files.length === 0) return;
     setSending(true);
+    setSendError("");
     try {
       await api.send(project.id, body, override ? [] : files);
       if (!override) {
         setText("");
         setFiles([]);
       }
+    } catch (e) {
+      // The typed text and files stay in the box, so sending again is one click.
+      setSendError(`Couldn't send: ${e instanceof Error ? e.message.slice(0, 200) : "network error"}`);
     } finally {
       setSending(false);
     }
   };
+
+  // Messages sent before login was turned on carry no author: name the POC's owner rather than the viewer.
+  const hasUnsigned = project.messages.some((m) => m.role === "user" && !m.meta.author);
+  const [ownerName, setOwnerName] = useState<string | null>(null);
+  useEffect(() => {
+    setOwnerName(null);
+    if (!me || !hasUnsigned || !project.owner || project.owner === me.id) return;
+    let live = true;
+    api.members(project.id)
+      .then((ms) => { if (live) setOwnerName(ms.find((x) => x.role === "owner")?.name ?? null); })
+      .catch(() => { /* keep the generic label */ });
+    return () => { live = false; };
+  }, [project.id, project.owner, me, hasUnsigned]);
+  const legacy: Legacy = { owner: project.owner, ownerName };
 
   const onQuick = (t: string) => setText((cur) => (cur ? cur + "\n" : "") + t);
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -204,9 +229,9 @@ export function Chat({ project, me = null }: { project: Project; me?: User | nul
         </div>}
         {project.messages.filter((m) => m.role !== "system").map((m, i, arr) => {
           const prev = arr[i - 1];
-          const grouped = !!prev && speaker(prev, me).key === speaker(m, me).key && m.ts - prev.ts < FIVE_MIN
+          const grouped = !!prev && speaker(prev, me, legacy).key === speaker(m, me, legacy).key && m.ts - prev.ts < FIVE_MIN
             && !prev.meta.kind && !m.meta.kind;
-          return <MessageRow key={m.id} m={m} project={project} onQuick={onQuick} last={i === arr.length - 1} grouped={grouped} me={me} />;
+          return <MessageRow key={m.id} m={m} project={project} onQuick={onQuick} last={i === arr.length - 1} grouped={grouped} me={me} legacy={legacy} />;
         })}
         {inChat.length > 0 && (
           <div className="chat-questions">
@@ -256,6 +281,12 @@ export function Chat({ project, me = null }: { project: Project; me?: User | nul
             {sending ? "…" : "Send"}
           </button>
         </div>
+        {sendError && (
+          <div className="composer-hint voice-error" role="alert">
+            {sendError}
+            <button type="button" className="link-btn" aria-label="Dismiss" onClick={() => setSendError("")}>×</button>
+          </div>
+        )}
         {recording ? (
           <div className="composer-hint voice-status" role="status">
             <span className="rec-dot" />Recording {clock(dictation.seconds)} / {clock(MAX_RECORDING_S)}. Click the mic again to stop.
