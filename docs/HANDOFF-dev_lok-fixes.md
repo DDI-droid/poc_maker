@@ -27,8 +27,33 @@ login + shared POCs + personal agent tokens (`POCMAKER_AUTH_REQUIRED`); document
 (user guide from screenshots + how it works); DPA connector on Bitbucket (2 allowlisted repos, all branches) and
 publishing each POC to Bitbucket (repo + main, branch + PR per change, merge from chat). README lists the switches.
 
-Not yet live-tested: the Bitbucket connector and publishing (need the token and names in `.env`); login in a full
-build (tested in a browser on box1 and by unit tests).
+Live-tested since: the Bitbucket connector (reads `healthcare_portal` and `social_listening`, refuses others) and
+publishing (repo + main, change branch + PR, merge from chat); login and sharing in a browser on box1.
+
+## Evening 24 Nov: UI remake, voice input, pre-demo review
+
+- **UI**: Discord-style layout and colours. Each POC is a `#channel`, with a server rail, a channel list, message
+  rows grouped by author, and APP/AGENT tags. The channel list and the details panel both collapse (the setting is
+  remembered per browser). The message box grows with the text up to half the window, then scrolls with a slim
+  scrollbar. The duplicate "Describe the POC…" hint is gone from the stage bar.
+- **Voice input**: a mic button in the composer posts the recording to `POST /api/transcribe` (the `transcribe` role in
+  `models.yaml`, `gpt-4o-transcribe`). The text goes in at the cursor and is never sent automatically; recordings stop
+  at 2 minutes. On box1 a real spoken sentence came back word for word in 1.7 s. Needs https or localhost, so open it
+  through the SSH tunnel.
+- **Pre-demo review fixes** (`test_review_fixes2.py`, 156 tests pass on box1):
+  - A change request that adds fields no longer crashes the change.
+  - Only a short "merge it" command merges the open PR. Other text that mentions merging is built as a change.
+  - Agent tokens can't delete POCs, remove people or delete keys.
+  - Uploads and generated HTML are served without script (`CSP: sandbox`, `nosniff`).
+  - A failed first Bitbucket push is retried on the same repo, and the git token is never on a command line.
+  - Deleting a POC stops its agents and its container.
+  - A key or model change, or "try again", never deploys a broken build.
+  - "Not applicable" no longer triggers the AI-model question.
+  - On the frontend: sign-in retries, deleted or unshared POCs leave the screen, and send errors are shown.
+- **Known, not fixed**:
+  - POCs made before login have no owner. Any account can see them, and sharing one claims it.
+  - Change branches stack: each PR includes earlier unmerged changes.
+  - A removed member keeps receiving live updates until they reload the page.
 
 ## Review findings fixed
 
