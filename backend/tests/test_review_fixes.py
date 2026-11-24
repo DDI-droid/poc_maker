@@ -258,3 +258,27 @@ async def test_a_failed_deploy_is_not_marked_live(tmp_path, monkeypatch):
     outcome["status"] = "running"
     await orch.advance(p)  # a retry starts from Deploy and goes live once it works
     assert p.stage == Stage.LIVE
+
+
+async def test_deleting_a_project_stops_its_pipeline_and_it_stays_deleted(tmp_path):
+    """box1 final test: after DELETE, the project's survey kept calling the model and re-created its folder."""
+    store = ProjectStore(tmp_path)
+    orch = Orchestrator(store, EventBus(), FakeLLM())
+    p = store.create("t")
+    started, finished = asyncio.Event(), []
+
+    async def long_step(proj):
+        started.set()
+        await asyncio.sleep(30)
+        finished.append(True)
+
+    orch.run(p.id, long_step)
+    await started.wait()
+    task = orch._tasks[p.id]
+    orch.cancel(p.id)
+    store.delete(p.id)
+    await asyncio.sleep(0)
+    assert task.cancelled() or task.done()
+    store.save(p)  # a late save from anything still holding the object
+    assert not (tmp_path / "projects" / p.id / "project.json").exists() and store.get(p.id) is None
+    assert finished == []

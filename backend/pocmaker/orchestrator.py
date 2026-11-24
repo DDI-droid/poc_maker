@@ -196,6 +196,14 @@ class Orchestrator:
         self.run(pid, self._route_message)
         return m
 
+    def cancel(self, pid: str) -> None:
+        """Stop a project's running step and drop anything queued for it."""
+        self._pending.discard(pid)
+        self._queued.pop(pid, None)
+        task = self._tasks.pop(pid, None)
+        if task and not task.done():
+            task.cancel()
+
     def run(self, pid: str, step: Callable[[Project], Awaitable[None]]) -> None:
         """Start a pipeline step, or queue it behind the one already running.
 

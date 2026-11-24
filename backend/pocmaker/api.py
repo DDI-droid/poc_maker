@@ -261,6 +261,7 @@ def delete_project(pid: str, actor: Actor = Depends(current_actor)):
     p = project_for(pid, actor)
     if p.owner is not None and actor.user_id != p.owner:
         raise HTTPException(403, "only the owner can delete this POC")
+    orch().cancel(pid)  # stop its pipeline (it kept building, and could deploy and publish, after a delete)
     state["store"].delete(pid)
     secrets.delete_project(pid)
     return {"ok": True}

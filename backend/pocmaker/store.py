@@ -60,6 +60,8 @@ class ProjectStore:
             f.rename(f.with_suffix(".deleted.json"))
 
     def save(self, p: Project) -> None:
+        if p.id not in self._cache:  # deleted: a pipeline still holding the object must not bring it back
+            return
         p.updated_at = now()
         d = self.dir(p.id)
         tmp = d / "project.json.tmp"
