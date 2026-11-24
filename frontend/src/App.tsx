@@ -66,6 +66,18 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
     setActive(p.id);
     setNavOpen(false);
   };
+  const removeChannel = async (id: string, name: string) => {
+    if (!window.confirm(`Delete #${name}?\n\nThis stops its build and its running app, and removes its chat and files `
+      + "from POC Maker. Its Bitbucket repo, if it has one, is kept.")) return;
+    try {
+      await api.remove(id);
+    } catch (e) {
+      window.alert(`Couldn't delete #${name}: ${(e as Error).message}`);
+      return;
+    }
+    if (id === active) { setActive(null); localStorage.removeItem("pocmaker.active"); }
+    await reload();
+  };
   // Two side panels, each with one standard toggle in the channel header (same place at every window size):
   // the channel list on the left, details (brief, survey, plan, agents, deploy, files) on the right. Wide windows:
   // they sit beside the chat and the choice is remembered. Narrow windows: they slide in over it.
@@ -114,15 +126,26 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
           {projects.map((p) => {
             const live = p.id === project?.id ? project : null;
             const stage = live?.stage ?? p.stage;
+            const name = slug(live?.name ?? p.name);
+            const canDelete = !auth.auth_required || (!!p.owner && p.owner === me?.id);
             return (
-              <button key={p.id} className={`chan ${p.id === active ? "on" : ""}`}
-                onClick={() => { setActive(p.id); setNavOpen(false); }} title={`${live?.name ?? p.name} · ${STAGE_LABEL[stage]}`}>
-                <span className="hash">#</span>
-                <span className="chan-label">{slug(live?.name ?? p.name)}</span>
-                {(live?.busy ?? p.busy) && <span className="spinner tiny" />}
-                {p.open_questions > 0 && <span className="badge inline">{p.open_questions}</span>}
-                <span className={`stage-dot s-${stage}`} />
-              </button>
+              <div key={p.id} className="chan-wrap">
+                <button className={`chan ${p.id === active ? "on" : ""}`}
+                  onClick={() => { setActive(p.id); setNavOpen(false); }} title={`${live?.name ?? p.name} · ${STAGE_LABEL[stage]}`}>
+                  <span className="hash">#</span>
+                  <span className="chan-label">{name}</span>
+                  {(live?.busy ?? p.busy) && <span className="spinner tiny" />}
+                  {p.open_questions > 0 && <span className="badge inline">{p.open_questions}</span>}
+                  <span className={`stage-dot s-${stage}`} />
+                </button>
+                {canDelete && (
+                  <button className="chan-del" onClick={() => removeChannel(p.id, name)} title={`Delete #${name}`} aria-label={`Delete #${name}`}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                    </svg>
+                  </button>
+                )}
+              </div>
             );
           })}
           {projects.length === 0 && <div className="nav-empty">No channels yet. Each POC gets its own channel.</div>}

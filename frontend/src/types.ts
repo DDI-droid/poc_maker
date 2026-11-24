@@ -144,6 +144,8 @@ export interface ProjectSummary {
   updated_at: number;
   open_questions: number;
   deployment: Project["deployment"];
+  owner?: string | null;
+  shared?: boolean;
 }
 
 export interface User { id: string; name: string; email: string }

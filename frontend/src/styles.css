@@ -557,3 +557,16 @@ body { background: var(--bg); color: var(--text); font-family: "Noto Sans", "Hel
 }
 @keyframes drawer-in { from { transform: translateX(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .side.drawer { animation: none; } }
+
+/* ===== Delete a channel: a trash icon on hover (owner only), like Discord's channel actions ===== */
+.chan-wrap { position: relative; }
+.chan-wrap .chan { width: 100%; }
+.chan-del { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: grid; place-items: center;
+  width: 24px; height: 24px; padding: 0; background: transparent; border: 0; border-radius: 4px; color: #b5bac1;
+  opacity: 0; pointer-events: none; cursor: pointer; }
+.chan-del svg { width: 16px; height: 16px; }
+.chan-wrap:hover .chan-del, .chan-del:focus-visible { opacity: 1; pointer-events: auto; }
+.chan-del:hover { color: #f23f43; background: rgba(242, 63, 67, .12); }
+.chan-wrap:hover .chan .stage-dot, .chan-wrap:hover .chan .badge, .chan-wrap:hover .chan .spinner { visibility: hidden; }
+@media (hover: none) { .chan-del { opacity: .7; pointer-events: auto; } }
+.chan-wrap:hover .chan { background: var(--sidebar-hover); color: var(--text); }
