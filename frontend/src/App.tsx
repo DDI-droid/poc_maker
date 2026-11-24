@@ -63,13 +63,18 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
 
   return (
     <div className={`app ${navOpen ? "nav-open" : ""}`}>
+      <nav className="rail" aria-label="Workspaces">
+        <button className="rail-icon rail-home on" title="POC Maker · DPA workspace">◆</button>
+        <div className="rail-sep" />
+        <button className="rail-icon rail-add" onClick={create} title="New channel (a new POC)">＋</button>
+      </nav>
       <aside className="nav">
         <div className="ws">
-          <div className="brand"><span className="brand-mark">◆</span> POC Maker</div>
+          <div className="brand">POC Maker</div>
           <div className="ws-sub">DPA workspace</div>
         </div>
-        <button className="new" onClick={create}>＋ New channel</button>
-        <div className="nav-section">Channels <span className="nav-count">{projects.length}</span></div>
+        <div className="nav-section">Text channels <span className="nav-count" title="Channels">{projects.length}</span>
+          <button className="nav-add" onClick={create} title="New channel">＋</button></div>
         <div className="plist">
           {projects.map((p) => {
             const live = p.id === project?.id ? project : null;
@@ -107,6 +112,7 @@ function Workspace({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void
             <button className="icon-btn nav-toggle" onClick={() => setNavOpen(true)} title="Channels">☰</button>
             <div className="chan-title">
               <div className="chan-name"><span className="hash">#</span>{slug(project.name)}</div>
+              <span className="chan-divider" />
               <div className="chan-sub">{project.brief?.one_liner || project.name}</div>
             </div>
             <div className="top-actions">

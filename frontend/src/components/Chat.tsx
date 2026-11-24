@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { api } from "../api";
-import { slug, tint } from "../util";
+import { nameTint, slug, tint } from "../util";
 import type { Attachment, Author, Message, Project, User } from "../types";
 import { Markdown } from "./Markdown";
 import { QuestionCard } from "./Notifications";
@@ -21,6 +21,15 @@ function AttachmentChip({ a, pid }: { a: Attachment; pid: string }) {
 
 const FIVE_MIN = 300;
 
+/** "Today at 17:03", "Yesterday at 09:12", or "24/11/2026 17:03". */
+function when(ts: number): string {
+  const d = new Date(ts * 1000);
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(new Date()) - day(d)) / 86400000);
+  return diff === 0 ? `Today at ${hm}` : diff === 1 ? `Yesterday at ${hm}` : `${d.toLocaleDateString()} ${hm}`;
+}
+
 function speaker(m: Message, me: User | null): { key: string; name: string; kind: "bot" | "agent" | "person" } {
   if (m.role === "assistant") return { key: "bot", name: "POC Maker", kind: "bot" };
   const a = m.meta.author as Author | undefined;  // shared POCs: a colleague, or their agent
@@ -33,12 +42,12 @@ function MessageRow({ m, project, onQuick, last, grouped, me }: {
 }) {
   const atts = project.attachments.filter((a) => m.attachments.includes(a.id));
   const who = speaker(m, me);
-  const time = new Date(m.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = when(m.ts);
   const quiet = m.meta.kind === "ack";
   return (
     <div className={`msg ${grouped ? "grouped" : ""} ${m.meta.error ? "error" : ""} ${quiet ? "quiet" : ""} ${who.kind}`}>
       <div className="msg-gutter">
-        {grouped ? <span className="msg-time-hover">{time}</span> : (
+        {grouped ? <span className="msg-time-hover">{new Date(m.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span> : (
           <div className={`avatar ${who.kind}`} style={who.kind === "person" ? { background: tint(who.name) } : undefined}>
             {who.kind === "bot" ? "◆" : who.kind === "agent" ? "🤖" : who.name.slice(0, 1).toUpperCase()}
           </div>
@@ -47,7 +56,7 @@ function MessageRow({ m, project, onQuick, last, grouped, me }: {
       <div className="msg-body">
         {!grouped && (
           <div className="msg-head">
-            <span className="msg-name">{who.name}</span>
+            <span className="msg-name" style={who.kind === "person" ? { color: nameTint(who.name) } : undefined}>{who.name}</span>
             {who.kind !== "person" && <span className="app-tag">{who.kind === "bot" ? "APP" : "AGENT"}</span>}
             <span className="msg-time">{time}</span>
           </div>
