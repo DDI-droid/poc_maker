@@ -18,6 +18,7 @@ dependencies = [
     "pillow>=10.3",
     "opencv-python-headless>=4.10",
     "pyyaml>=6.0",
+    "playwright>=1.50",
 ]
 
 [project.optional-dependencies]

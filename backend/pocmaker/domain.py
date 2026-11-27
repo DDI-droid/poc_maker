@@ -37,7 +37,8 @@ class Attachment(BaseModel):
     id: str = Field(default_factory=lambda: new_id("att_"))
     filename: str
     mime: str
-    kind: Literal["text", "pdf", "document", "presentation", "spreadsheet", "image", "video", "audio", "code", "other"]
+    kind: Literal["text", "pdf", "document", "presentation", "spreadsheet", "image", "video", "audio", "code", "archive",
+                  "other"]
     size: int
     path: str  # relative to the project dir
     digest: str = ""  # extracted text / description the agents read
@@ -65,9 +66,23 @@ class Question(BaseModel):
     blocking: bool = True  # False: work that doesn't depend on it carries on
     blocks: list[str] = Field(default_factory=list)  # task ids waiting on the answer
     context: str = ""
+    kind: Literal["text", "secret"] = "text"  # secret: answered through the key endpoints, never in the answer text
+    secret_name: str | None = None
+    topic: str = ""  # e.g. "llm-provider": answers drive a follow-up flow (pocllm.py); the chat shows these inline
     answer: str | None = None
     asked_at: float = Field(default_factory=now)
     answered_at: float | None = None
+
+
+class SecretRequirement(BaseModel):
+    """A key the generated POC needs (e.g. its own OpenAI key). Only metadata: values live in the secret store."""
+
+    name: str  # env var the POC reads, e.g. LLM_API_KEY
+    service: str = ""  # e.g. OpenAI
+    purpose: str = ""
+    status: Literal["missing", "provided", "later"] = "missing"
+    question_id: str | None = None
+    hint: str = ""  # masked value, e.g. "sk-…a1b2" (never the value)
 
 
 class Brief(BaseModel):
@@ -121,14 +136,16 @@ class AgentRun(BaseModel):
     started_at: float | None = None
     ended_at: float | None = None
     steps: int = 0
+    trail: list[str] = Field(default_factory=list)  # one short line per tool call (agents.py), newest last
 
 
 class Project(BaseModel):
     id: str = Field(default_factory=lambda: new_id("poc_"))
     name: str = "New POC"
+    name_locked: bool = False  # a person named it: the brief's title no longer renames it
     stage: Stage = Stage.INTAKE
     busy: bool = False
-    status_line: str = "Describe the POC you want: text, images, video, documents, anything."
+    status_line: str = ""  # the chat itself says what to do first; the stage bar shows only real progress
     created_at: float = Field(default_factory=now)
     updated_at: float = Field(default_factory=now)
     messages: list[Message] = Field(default_factory=list)
@@ -140,6 +157,15 @@ class Project(BaseModel):
     plan: dict[str, Any] | None = None
     runs: list[AgentRun] = Field(default_factory=list)
     deployment: dict[str, Any] | None = None
+    secrets: list[SecretRequirement] = Field(default_factory=list)
+    # Collaboration (auth.py): the user who created the POC and the colleagues it is shared with. A project without an
+    # owner (created before login existed, or with POCMAKER_AUTH_REQUIRED=false) is visible to every logged-in user.
+    owner: str | None = None
+    members: list[str] = Field(default_factory=list)
+    # Where the POC is published (gitpush.py): Bitbucket workspace/slug/url, change count and pull requests.
+    repo: dict[str, Any] | None = None
+    # The model the POC's own AI features use, chosen by the user in chat (pocllm.py): provider, base_url, model.
+    poc_llm: dict[str, str] = Field(default_factory=dict)
     error: str | None = None
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import AsyncIterator
@@ -23,7 +24,7 @@ class ProjectStore:
     def _load_all(self) -> None:
         for f in self.root.glob("*/project.json"):
             try:
-                p = Project.model_validate_json(f.read_text())
+                p = Project.model_validate_json(f.read_text(encoding="utf-8"))
             except Exception:  # a corrupt file must not take the service down
                 continue
             p.busy = False  # nothing survives a restart mid-step
@@ -59,11 +60,20 @@ class ProjectStore:
             f.rename(f.with_suffix(".deleted.json"))
 
     def save(self, p: Project) -> None:
+        if p.id not in self._cache:  # deleted: a pipeline still holding the object must not bring it back
+            return
         p.updated_at = now()
         d = self.dir(p.id)
         tmp = d / "project.json.tmp"
-        tmp.write_text(p.model_dump_json(indent=2))
-        os.replace(tmp, d / "project.json")
+        tmp.write_text(p.model_dump_json(indent=2), encoding="utf-8")
+        for attempt in range(20):
+            try:
+                os.replace(tmp, d / "project.json")
+                return
+            except PermissionError:  # Windows: a scanner/indexer briefly holds the file; POSIX never gets here
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
 
 
 class EventBus:

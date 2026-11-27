@@ -28,7 +28,7 @@ class FakeLLM:
     async def chat(self, role, messages, **kw):
         return ChatResult(content="A login screen with a blue header.")
 
-    async def complete_json(self, role, system, user, retries=2):
+    async def complete_json(self, role, system, user, retries=2, **kw):
         return self.replies.pop(0)
 
     async def aclose(self):
@@ -122,3 +122,14 @@ def test_clarify_then_brief(client):
             break
         time.sleep(0.05)
     assert p["brief"]["title"] == "Invoice Triage" and p["name"] == "Invoice Triage"
+
+
+def test_github_tools_follow_the_switch():
+    from pocmaker.config import Settings
+    from pocmaker.research import research_tools, security_tools
+
+    assert Settings().github_enabled is False  # off by default until GitHub research is finished
+    off = [t.name for t in research_tools([], github=False)] + [t.name for t in security_tools(github=False)]
+    on = [t.name for t in research_tools([], github=True)] + [t.name for t in security_tools(github=True)]
+    assert not any("github" in n for n in off)
+    assert {"search_github", "github_repo"} <= set(on)

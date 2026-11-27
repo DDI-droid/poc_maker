@@ -54,7 +54,7 @@ async def test_waiting_task_does_not_block_others(tmp_path, monkeypatch):
     monkeypatch.setattr(develop, "launch", fake_launch)
     monkeypatch.setattr(develop, "run_round", fake_round)
 
-    async def fake_verify(ws):
+    async def fake_verify(ws, project_dir=None):
         return [{"name": "smoke test", "cmd": "", "ok": True, "output": ""}]
 
     monkeypatch.setattr(develop, "verify", fake_verify)
@@ -100,7 +100,7 @@ async def test_task_that_writes_nothing_is_retried_with_feedback(tmp_path, monke
             pairs.append((run, asyncio.create_task(go())))
         return pairs
 
-    async def fake_verify(ws):
+    async def fake_verify(ws, project_dir=None):
         return []
 
     monkeypatch.setattr(develop, "launch", fake_launch)

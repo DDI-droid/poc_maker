@@ -94,7 +94,7 @@ def _pptx(path: Path) -> str:
 def _sheet(path: Path) -> str:
     ext = path.suffix.lower()
     if ext in {".csv", ".tsv"}:
-        rows = list(csv.reader(io.StringIO(path.read_text(errors="replace")), delimiter="\t" if ext == ".tsv" else ","))
+        rows = list(csv.reader(io.StringIO(path.read_text(errors="replace", encoding="utf-8")), delimiter="\t" if ext == ".tsv" else ","))
         head = rows[:30]
         return f"{len(rows)} rows. First rows:\n" + "\n".join(" | ".join(r) for r in head)
     from openpyxl import load_workbook
@@ -155,23 +155,30 @@ async def _describe_images(llm: LLM, images: list[Path], prompt: str) -> str:
     if not llm.supports_vision("vision"):
         return ""
     content = [{"type": "text", "text": prompt}] + [image_part(p, "image/jpeg" if p.suffix == ".jpg" else mimetypes.guess_type(p.name)[0] or "image/png") for p in images]
-    res = await llm.chat("vision", [{"role": "user", "content": content}], max_tokens=1500)
+    res = await llm.chat("vision", [{"role": "user", "content": content}], max_tokens=1500, purpose="ingest:describe-images")
     return res.content
 
 
-async def ingest(llm: LLM, project_dir: Path, filename: str, data: bytes, mime: str | None = None) -> Attachment:
+async def ingest(llm: LLM, project_dir: Path, filename: str, data: bytes, mime: str | None = None, *,
+                 subdir: str | None = None, display_name: str | None = None) -> Attachment:
+    """Save one file under uploads/ (or uploads/<subdir>/ for files from an archive) and extract its text.
+
+    The full extracted text is also written to text/<same path>.txt (att.meta["text_path"]) so the build can give
+    coding agents the whole document; `digest` is the clipped version agents read in prompts."""
     uploads = project_dir / "uploads"
-    uploads.mkdir(parents=True, exist_ok=True)
+    base = uploads / subdir if subdir else uploads
+    base.mkdir(parents=True, exist_ok=True)
     safe = Path(filename).name.replace(" ", "_") or "upload"
-    dest = uploads / safe
+    dest = base / safe
     i = 1
     while dest.exists():
-        dest = uploads / f"{Path(safe).stem}_{i}{Path(safe).suffix}"
+        dest = base / f"{Path(safe).stem}_{i}{Path(safe).suffix}"
         i += 1
     dest.write_bytes(data)
     mime = mime or mimetypes.guess_type(safe)[0] or "application/octet-stream"
     kind = classify(safe, mime)
-    att = Attachment(filename=safe, mime=mime, kind=kind, size=len(data), path=str(dest.relative_to(project_dir)))
+    att = Attachment(filename=display_name or safe, mime=mime, kind=kind, size=len(data),
+                     path=dest.relative_to(project_dir).as_posix())
 
     try:
         if kind in {"text", "code"}:
@@ -187,7 +194,7 @@ async def ingest(llm: LLM, project_dir: Path, filename: str, data: bytes, mime: 
         elif kind == "image":
             thumb = _thumbnail(dest, uploads / f"{dest.stem}.thumb.jpg")
             if thumb:
-                att.preview = str(thumb.relative_to(project_dir))
+                att.preview = thumb.relative_to(project_dir).as_posix()
             try:
                 desc = await _describe_images(llm, [thumb or dest], VISION_PROMPT)
             except Exception as e:
@@ -199,7 +206,7 @@ async def ingest(llm: LLM, project_dir: Path, filename: str, data: bytes, mime: 
             frames, meta = _video_frames(dest, frames_dir)
             att.meta.update(meta)
             if frames:
-                att.preview = str(frames[0].relative_to(project_dir))
+                att.preview = frames[0].relative_to(project_dir).as_posix()
             try:
                 desc = await _describe_images(
                     llm, frames, "These are keyframes in order from a video the user shared to explain a POC. "
@@ -216,5 +223,119 @@ async def ingest(llm: LLM, project_dir: Path, filename: str, data: bytes, mime: 
         log.exception("ingest failed for %s", safe)
         att.digest = f"Could not extract {safe}: {e}"
         att.meta["error"] = str(e)[:300]
+    # A failed extraction has no text: its error message must not be handed to agents as the document's content.
+    if (kind in {"text", "code", "pdf", "document", "presentation", "spreadsheet"} and att.digest.strip()
+            and not att.meta.get("error")):
+        text_file = project_dir / "text" / dest.relative_to(uploads).with_suffix(dest.suffix + ".txt")
+        text_file.parent.mkdir(parents=True, exist_ok=True)
+        text_file.write_text(att.digest, encoding="utf-8")
+        att.meta["text_path"] = text_file.relative_to(project_dir).as_posix()
+        att.meta["text_chars"] = len(att.digest)
     att.digest = _clip(att.digest)
     return att
+
+
+# ---------- archives ----------
+
+MAX_ARCHIVE_FILES = 400  # documents read from one archive
+MAX_ARCHIVE_BYTES = 500 * 1024 * 1024  # total uncompressed
+MAX_MEMBER_BYTES = 100 * 1024 * 1024  # one file
+MAX_RATIO = 200  # compression ratio above which a big member is treated as a zip bomb
+JUNK = ("__MACOSX/", ".DS_Store", "Thumbs.db", "desktop.ini")
+
+
+def is_archive(filename: str, mime: str | None) -> bool:
+    return Path(filename).suffix.lower() == ".zip" or (mime or "") in {"application/zip", "application/x-zip-compressed"}
+
+
+async def ingest_archive(llm: LLM, project_dir: Path, filename: str, data: bytes, progress=None,
+                         _depth: int = 0, _budget: dict[str, int] | None = None) -> list[Attachment]:
+    """Unpack a .zip safely and ingest every document in it.
+
+    Returns [archive attachment, *member attachments]. Members keep their folder path (as filename and under
+    uploads/<archive>/...), carry meta["archive"] = archive id, and nested zips are unpacked one level deep.
+    Skips junk (__MACOSX, .DS_Store, Office lock files), encrypted members, path tricks and zip bombs.
+    The file and byte limits cover the whole upload: nested zips draw from the same budget as their parent."""
+    import zipfile
+
+    budget = _budget if _budget is not None else {"files": MAX_ARCHIVE_FILES, "bytes": MAX_ARCHIVE_BYTES}
+
+    safe = Path(filename).name.replace(" ", "_") or "archive.zip"
+    uploads = project_dir / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+    stem = Path(safe).stem
+    folder, i = stem, 1
+    while (uploads / folder).exists() or (uploads / f"{folder}.zip").exists():
+        folder, i = f"{stem}_{i}", i + 1
+    zpath = uploads / f"{folder}.zip"
+    zpath.write_bytes(data)
+    archive = Attachment(filename=Path(filename).name or safe, mime="application/zip", kind="archive", size=len(data),
+                         path=zpath.relative_to(project_dir).as_posix())
+    members: list[Attachment] = []
+    skipped: list[str] = []
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as e:
+        archive.digest = f"Could not open {safe}: {e}"
+        archive.meta["error"] = str(e)[:300]
+        return [archive]
+
+    infos = [zi for zi in zf.infolist() if not zi.is_dir()]
+    readable = []
+    for zi in infos:
+        name = zi.filename.replace("\\", "/")
+        parts = [x for x in name.split("/") if x not in ("", ".")]
+        base = parts[-1] if parts else ""
+        if not parts or any(j in name for j in JUNK) or base.startswith(("~$", "._")) or base.startswith("."):
+            continue
+        if ".." in parts or name.startswith("/") or ":" in parts[0]:
+            skipped.append(f"{name} (unsafe path)")
+            continue
+        if zi.flag_bits & 0x1:
+            skipped.append(f"{name} (encrypted)")
+            continue
+        if zi.file_size > MAX_MEMBER_BYTES or (zi.compress_size and zi.file_size > 10 * 1024 * 1024
+                                               and zi.file_size / zi.compress_size > MAX_RATIO):
+            skipped.append(f"{name} (too large: {zi.file_size} bytes)")
+            continue
+        if budget["files"] <= 0 or zi.file_size > budget["bytes"]:
+            skipped.append(f"{name} (archive limit reached)")
+            continue
+        budget["files"] -= 1
+        budget["bytes"] -= zi.file_size
+        readable.append((zi, "/".join(parts)))
+
+    for n, (zi, inner) in enumerate(readable, 1):
+        if progress:
+            progress(f"Reading {safe}: {n}/{len(readable)} {inner}")
+        try:
+            blob = zf.read(zi)
+        except Exception as e:  # corrupt member: note it and carry on
+            skipped.append(f"{inner} (could not read: {e})")
+            continue
+        sub = "/".join([folder, *inner.split("/")[:-1]])
+        if is_archive(inner, None) and _depth < 1:
+            nested = await ingest_archive(llm, project_dir, Path(inner).name, blob, progress, _depth + 1, budget)
+            for a in nested:
+                a.meta.setdefault("archive", archive.id)
+                if a.kind != "archive":
+                    a.filename = f"{inner}/{a.filename}"
+            members += nested
+            continue
+        att = await ingest(llm, project_dir, Path(inner).name, blob, None, subdir=sub, display_name=inner)
+        att.meta["archive"] = archive.id
+        att.meta["archive_path"] = inner
+        members.append(att)
+
+    kinds: dict[str, int] = {}
+    for a in members:
+        kinds[a.kind] = kinds.get(a.kind, 0) + 1
+    tree = "\n".join(f"- {a.filename} ({a.kind}, {a.size:,} bytes)" for a in members if a.kind != "archive")
+    archive.digest = _clip(
+        f"Archive {archive.filename}: {len(members)} files read ("
+        + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])) + ")"
+        + (f", {len(skipped)} skipped" if skipped else "") + f".\n\nContents:\n{tree}"
+        + ("\n\nSkipped:\n" + "\n".join(f"- {x}" for x in skipped[:50]) if skipped else ""))
+    archive.meta.update({"files": len(members), "kinds": kinds, "skipped": skipped[:200],
+                         "children": [a.id for a in members]})
+    return [archive, *members]

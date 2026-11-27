@@ -6,6 +6,7 @@ import os
 import subprocess
 from functools import lru_cache
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -82,6 +83,36 @@ async def npm_search(query: str, limit: int = 6) -> list[dict[str, Any]]:
         return out
 
 
+async def npm_info(name: str) -> dict[str, Any]:
+    """npm registry facts for vetting one package: license, latest version, last publish, maintainers, weekly
+    downloads, deprecation, install scripts (box1 live run: without this the security agents asked the user to paste
+    npm metadata)."""
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(f"https://registry.npmjs.org/{quote(name, safe='@')}", headers=UA)
+        if r.status_code == 404:
+            return {"name": name, "exists": False}
+        r.raise_for_status()
+        d = r.json()
+        latest = (d.get("dist-tags") or {}).get("latest", "")
+        meta = (d.get("versions") or {}).get(latest, {})
+        times = d.get("time") or {}
+        downloads = None
+        try:
+            dl = await c.get(f"https://api.npmjs.org/downloads/point/last-week/{quote(name, safe='@')}", headers=UA)
+            downloads = dl.json().get("downloads") if dl.status_code == 200 else None
+        except httpx.HTTPError:
+            pass
+        scripts = meta.get("scripts") or {}
+        return {"name": name, "exists": True, "latest": latest, "license": meta.get("license") or d.get("license"),
+                "published_latest": (times.get(latest) or "")[:10], "modified": (times.get("modified") or "")[:10],
+                "created": (times.get("created") or "")[:10], "weekly_downloads": downloads,
+                "maintainers": len(d.get("maintainers") or []), "deprecated": meta.get("deprecated") or None,
+                "install_scripts": {k: v[:120] for k, v in scripts.items() if k in ("preinstall", "install", "postinstall")},
+                "repository": ((meta.get("repository") or {}) if isinstance(meta.get("repository"), dict)
+                               else {"url": meta.get("repository")}).get("url"),
+                "description": (meta.get("description") or "")[:200]}
+
+
 async def pypi_info(name: str) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=20) as c:
         r = await c.get(f"https://pypi.org/pypi/{name}/json", headers=UA)
@@ -108,21 +139,58 @@ async def osv_vulns(name: str, ecosystem: str, version: str | None = None) -> di
                 "summaries": [(v.get("summary") or "")[:120] for v in vulns[:5]]}
 
 
-def research_tools(connectors: list[Connector]) -> list[Tool]:
+def dpa_repo_tools(connectors: list[Connector]) -> list[Tool]:
+    """Look inside DPA's repositories (any branch). Only connectors that support it answer; a repo outside the
+    connector's allowlist is refused by the connector itself."""
+
+    async def ask(method: str, a: dict[str, Any], *args: Any) -> Any:
+        errors = []
+        for c in connectors:
+            try:
+                out = await getattr(c, method)(a.get("repo", ""), *args, branch=a.get("branch") or None)
+            except Exception as e:  # NotVisible / BitbucketError: tell the agent, don't fail the round
+                errors.append(str(e))
+                continue
+            if out is not None:
+                return out
+        return "error: " + ("; ".join(errors) if errors else "no DPA repository connector is configured")
+
+    branch = {"type": "string", "description": "optional; default: the main branch, or the newest branch with code"}
+    return [
+        Tool("dpa_repo", "One DPA repository: description, language, all branches (newest first), files at the root and "
+             "the README. repo: the name from search_dpa (e.g. 'healthcare_poc').",
+             {"type": "object", "properties": {"repo": S, "branch": branch}, "required": ["repo"]},
+             lambda a: ask("details", a)),
+        Tool("dpa_list", "List a directory in a DPA repository (path relative to the repo root; '' = root).",
+             {"type": "object", "properties": {"repo": S, "path": S, "branch": branch}, "required": ["repo"]},
+             lambda a: ask("list_dir", a, a.get("path", ""))),
+        Tool("dpa_read", "Read one file from a DPA repository (first 40,000 characters).",
+             {"type": "object", "properties": {"repo": S, "path": S, "branch": branch}, "required": ["repo", "path"]},
+             lambda a: ask("read_file", a, a.get("path", ""))),
+    ]
+
+
+def research_tools(connectors: list[Connector], github: bool = False) -> list[Tool]:
     async def dpa(a: dict[str, Any]) -> Any:
         out = []
         for c in connectors:
             out += [x.model_dump() for x in await c.search(a.get("query", ""), limit=6)]
         return out or "no internal assets matched"
 
-    return [
-        Tool("search_dpa", "Search DPA's internal AI platform and repositories for reusable assets.",
-             obj({"query": S}), dpa),
+    repo_tools = dpa_repo_tools(connectors) if any(type(c).details is not Connector.details for c in connectors) else []
+
+    gh = [
         Tool("search_github", "Search GitHub repositories (open-source apps/libraries close to the idea). "
              "Supports GitHub qualifiers, e.g. 'invoice ocr language:python stars:>50'.",
              obj({"query": S}), lambda a: github_search(a.get("query", ""))),
         Tool("github_repo", "Details + README excerpt for one GitHub repo, by 'owner/name'.",
              obj({"full_name": S}), lambda a: github_repo(a.get("full_name", ""))),
+    ]
+    return [
+        Tool("search_dpa", "Search DPA's internal AI platform and repositories for reusable assets.",
+             obj({"query": S}), dpa),
+        *repo_tools,
+        *(gh if github else []),
         Tool("search_npm", "Search npm for frontend/JS components and libraries.",
              obj({"query": S}), lambda a: npm_search(a.get("query", ""))),
         Tool("pypi_info", "Look up a Python package on PyPI by exact name.",
@@ -130,12 +198,16 @@ def research_tools(connectors: list[Connector]) -> list[Tool]:
     ]
 
 
-def security_tools() -> list[Tool]:
+def security_tools(github: bool = False) -> list[Tool]:
+    gh = [Tool("github_repo", "Repo metadata (license, archived, stars, last push, README) by 'owner/name'.",
+               obj({"full_name": S}), lambda a: github_repo(a.get("full_name", "")))]
     return [
-        Tool("github_repo", "Repo metadata (license, archived, stars, last push, README) by 'owner/name'.",
-             obj({"full_name": S}), lambda a: github_repo(a.get("full_name", ""))),
+        *(gh if github else []),
         Tool("osv_vulns", "Known vulnerabilities from the OSV database. ecosystem: npm | PyPI | Go | crates.io.",
              {"type": "object", "properties": {"name": S, "ecosystem": S, "version": S}, "required": ["name", "ecosystem"]},
              lambda a: osv_vulns(a.get("name", ""), a.get("ecosystem", "npm"), a.get("version") or None)),
         Tool("pypi_info", "PyPI metadata by exact package name.", obj({"name": S}), lambda a: pypi_info(a.get("name", ""))),
+        Tool("npm_info", "npm registry metadata by exact package name: license, latest version and publish date, "
+             "weekly downloads, maintainers, deprecation, install scripts, repository.",
+             obj({"name": S}), lambda a: npm_info(a.get("name", ""))),
     ]

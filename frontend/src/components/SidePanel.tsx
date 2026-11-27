@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { api } from "../api";
-import type { AgentRun, Project } from "../types";
+import type { AgentRun, Attachment, Project } from "../types";
 import { DeployView } from "./DeployView";
 import { PlanView } from "./PlanView";
 import { SurveyView } from "./SurveyView";
@@ -78,20 +78,44 @@ export function AgentsView({ project }: { project: Project }) {
   );
 }
 
+function FileRow({ a, pid }: { a: Attachment; pid: string }) {
+  const name = String(a.meta.archive_path ?? a.filename);
+  return (
+    <details className="file">
+      <summary>
+        {a.preview && <img src={api.fileUrl(pid, a.preview)} alt="" />}
+        <span className="file-name" title={name}>{name}</span>
+        <span className="tag soft">{a.kind}</span>
+      </summary>
+      <pre>{a.digest}</pre>
+    </details>
+  );
+}
+
 function FilesView({ project }: { project: Project }) {
   if (!project.attachments.length) return <Empty text="Files you share are read and summarised here." />;
+  // Files from a zip are grouped under it (nested zips under their parent), instead of one long flat list.
+  const childrenOf = (id: string) => project.attachments.filter((a) => a.meta.archive === id);
+  const renderArchive = (z: Attachment) => {
+    const kids = childrenOf(z.id);
+    const skipped = (z.meta.skipped as string[] | undefined) ?? [];
+    return (
+      <details key={z.id} className="file archive" open={kids.length <= 12}>
+        <summary>
+          <span className="file-name" title={z.filename}>🗜️ {z.filename}</span>
+          <span className="tag soft">{kids.filter((k) => k.kind !== "archive").length} files</span>
+          {skipped.length > 0 && <span className="tag warn" title={skipped.join("\n")}>{skipped.length} skipped</span>}
+        </summary>
+        <div className="archive-children">
+          {kids.map((k) => (k.kind === "archive" ? renderArchive(k) : <FileRow key={k.id} a={k} pid={project.id} />))}
+        </div>
+      </details>
+    );
+  };
   return (
     <div className="files">
-      {project.attachments.map((a) => (
-        <details key={a.id} className="file">
-          <summary>
-            {a.preview && <img src={api.fileUrl(project.id, a.preview)} alt="" />}
-            <span>{a.filename}</span>
-            <span className="tag soft">{a.kind}</span>
-          </summary>
-          <pre>{a.digest}</pre>
-        </details>
-      ))}
+      {project.attachments.filter((a) => !a.meta.archive).map((a) =>
+        a.kind === "archive" ? renderArchive(a) : <FileRow key={a.id} a={a} pid={project.id} />)}
     </div>
   );
 }
@@ -100,7 +124,10 @@ export function Empty({ text }: { text: string }) {
   return <div className="empty">{text}</div>;
 }
 
-export function SidePanel({ project, renderers }: { project: Project; renderers?: Partial<Record<Tab, (p: Project) => ReactElement>> }) {
+export function SidePanel({ project, renderers, className = "", handle }: {
+  project: Project; renderers?: Partial<Record<Tab, (p: Project) => ReactElement>>; className?: string;
+  handle?: ReactElement;  // the collapse handle on the panel's left edge
+}) {
   const [tab, setTab] = useState<Tab>("brief");
   const auto: Record<string, Tab> = { survey: "survey", plan: "plan", develop: "agents", deploy: "deploy", live: "deploy" };
   useEffect(() => {
@@ -118,7 +145,8 @@ export function SidePanel({ project, renderers }: { project: Project; renderers?
   ];
   const custom = renderers?.[tab];
   return (
-    <aside className="side">
+    <aside className={`side ${className}`}>
+      {handle}
       <nav className="tabs">
         {tabs.map(([t, label, n]) => (
           <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>

@@ -48,6 +48,9 @@ export interface Question {
   blocking: boolean;
   blocks: string[];
   context: string;
+  kind?: "text" | "secret";
+  secret_name?: string | null;
+  topic?: string;
   answer: string | null;
   asked_at: number;
   answered_at: number | null;
@@ -99,6 +102,15 @@ export interface Plan {
   [k: string]: unknown;
 }
 
+export interface SecretRequirement {
+  name: string;
+  service: string;
+  purpose: string;
+  status: "missing" | "provided" | "later";
+  question_id: string | null;
+  hint: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -116,6 +128,10 @@ export interface Project {
   plan: Plan | null;
   runs: AgentRun[];
   deployment: { url?: string; status?: string; mode?: string; [k: string]: unknown } | null;
+  secrets?: SecretRequirement[];
+  owner?: string | null;
+  members?: string[];
+  repo?: { url?: string; slug?: string; workspace?: string; prs?: unknown[] } | null;
   error: string | null;
 }
 
@@ -128,4 +144,12 @@ export interface ProjectSummary {
   updated_at: number;
   open_questions: number;
   deployment: Project["deployment"];
+  owner?: string | null;
+  shared?: boolean;
 }
+
+export interface User { id: string; name: string; email: string }
+export interface AuthState { auth_required: boolean; allow_signup: boolean; user: User | null }
+export interface Member extends User { role: "owner" | "member" }
+export interface AgentToken { id: string; name: string; created: number }
+export interface Author { id: string; name: string; kind: "user" | "agent" }

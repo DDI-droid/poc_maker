@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2] / "data" / "projects" / sys.argv[1]
-p = json.loads((root / "project.json").read_text())
+p = json.loads((root / "project.json").read_text(encoding="utf-8"))
 stage = sys.argv[2] if len(sys.argv) > 2 else None
 for r in p["runs"]:
     if stage and r["stage"] != stage:
